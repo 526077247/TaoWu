@@ -343,7 +343,7 @@
     "fileId": "22z+m8j8dFaaEHE13FlzqP"
   },
   {
-    "__type__": "9e41ad9lWtDOYvq6jXr/2nS",
+    "__type__": "cc.UIOpacity",
     "_name": "",
     "_objFlags": 0,
     "__editorExtras__": {},
@@ -354,6 +354,7 @@
     "__prefab": {
       "__id__": 15
     },
+    "_opacity": 255,
     "_id": ""
   },
   {

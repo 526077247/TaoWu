@@ -1,4 +1,3 @@
-import { CanvasGroup } from "../../../../Mono/Module/UI/CanvasGroup";
 import { I18NKey } from "../../../Module/Const/I18NKey";
 import { GameObjectPoolManager } from "../../../Module/Resource/GameObjectPoolManager";
 import { IOnCreate } from "../../../Module/UI/IOnCreate";
@@ -6,7 +5,7 @@ import { IOnEnable } from "../../../Module/UI/IOnEnable";
 import { UIMonoBehaviour } from "../../../Module/UIComponent/UIMonoBehaviour";
 import { UIText } from "../../../Module/UIComponent/UIText";
 import { TimerManager } from "../../../../Mono/Module/Timer/TimerManager";
-import { math } from "cc";
+import { math, UIOpacity } from "cc";
 import { UIBaseView, UIView } from "../../../Module/UI/UIBaseView";
 import { UIManager } from "../../../Module/UI/UIManager";
 import { I18NManager } from "../../../Module/I18N/I18NManager";
@@ -20,12 +19,12 @@ export class UIToast extends UIBaseView implements IOnCreate, IOnEnable<string|I
     public static readonly PrefabPath:string = "ui/uicommon/prefabs/uiToast";
 
     public text: UIText;
-    public canvasGroup: UIMonoBehaviour<CanvasGroup>
+    public uiopacity: UIMonoBehaviour<UIOpacity>
 
     public onCreate(){
         GameObjectPoolManager.instance.addPersistentPrefabPath(UIToast.PrefabPath);
         this.text = this.addComponent<UIText>(UIText,"Text");
-        this.canvasGroup = this.addComponent<UIMonoBehaviour<CanvasGroup>>(UIMonoBehaviour<CanvasGroup>);
+        this.uiopacity = this.addComponent<UIMonoBehaviour<UIOpacity>>(UIMonoBehaviour<UIOpacity>);
     }
 
     
@@ -40,8 +39,8 @@ export class UIToast extends UIBaseView implements IOnCreate, IOnEnable<string|I
     }
 
     private async onEnableAsync(time: number = 1500) {
-        var canvas = this.canvasGroup.getMonoBehaviour(CanvasGroup);
-        canvas.alpha = 1;
+        var opacity = this.uiopacity.getMonoBehaviour(UIOpacity);
+        opacity.opacity = 255;
         await TimerManager.instance.waitAsync(time);
         var startTime = TimerManager.instance.getTimeNow();
         while (true)
@@ -50,10 +49,10 @@ export class UIToast extends UIBaseView implements IOnCreate, IOnEnable<string|I
             var timeNow = TimerManager.instance.getTimeNow();
             if (timeNow > startTime + 500)
             {
-                canvas.alpha = 0;
+                opacity.opacity = 0;
                 break;
             }
-            canvas.alpha = math.lerp(1, 0, (timeNow - startTime) / 500);
+            opacity.opacity = math.lerp(255, 0, (timeNow - startTime) / 500);
         }
         await this.closeSelf();
     }
