@@ -39,6 +39,7 @@ const path = __importStar(require("path"));
 const crypto = __importStar(require("crypto"));
 const JavaScriptObfuscator = __importStar(require("javascript-obfuscator"));
 const native_purge_1 = require("./native-purge");
+const webp_to_png_1 = require("./webp-to-png");
 // Cocos Creator 3.x 在 Web / 小游戏端依赖的关键标识符。
 // mangled 会把标识符压成一两个字母, 这些名字一旦被改名, 或者被子作用域里新生成的短名遮蔽,
 // 引擎侧按名字取到的就是另一份东西, 表现为 "xxx[yyy(...)] is not a function" 之类的运行时错误。
@@ -549,8 +550,26 @@ function readBuildPlatform(settingsPath) {
         return '';
     }
 }
-const purgeNativePngOnBuild = (options, result) => {
+/** 小游戏平台：Cocos 统一命名为 xxx-mini-game / xxx-quick-game，微信为 wechatgame */
+function isMiniGamePlatform(platform) {
+    return platform === 'wechatgame' || /-(mini-game|quick-game)$/.test(platform);
+}
+/**
+ * 纯平台判定：小游戏自动开启 WebP→PNG，非小游戏一律关闭，无面板开关。
+ * 真正是否转换由产物里有无 webp 决定（见 convertWebpToPngOnBuild），
+ * 避免 astc 等压缩方案的小游戏被无谓跳过 PNG 清理。
+ */
+function shouldConvertWebpToPng(result) {
+    return isMiniGamePlatform(readBuildPlatform(result.paths.settings));
+}
+const purgeNativePngOnBuild = (options, result, webpConverted) => {
     const pkgConfig = options.packages["taowu-editor"] || {};
+    // webp→png 转换会把压缩纹理改成 .png，而 purge 正是按 .png 扫描并删除"已并入图集"的原生图。
+    // 两者互斥：只有确实转换过文件时才跳过清理，避免误删改名后的纹理。
+    if (webpConverted) {
+        console.log('[NativePng] 已转换 WebP→PNG，跳过 PNG 清理以避免误删改名后的纹理');
+        return;
+    }
     if (pkgConfig.purgeNativePng === false) {
         console.log('[NativePng] 未启用，跳过');
         return;
@@ -568,6 +587,26 @@ const purgeNativePngOnBuild = (options, result) => {
         : '';
     (0, native_purge_1.purgeNativePng)({ buildDir: result.paths.dir, projectDir, backupDir });
 };
+/**
+ * 小游戏白名单不含 .webp：压缩纹理改名 .png + import fmt 4→0。
+ * 必须在 generateVersionManifest 之前执行，保证清单 hash 与 Release/CDN 副本都基于转换后的产物。
+ */
+const convertWebpToPngOnBuild = (result) => {
+    if (!shouldConvertWebpToPng(result)) {
+        return false;
+    }
+    const stats = (0, webp_to_png_1.convertWebpToPng)(result.paths.dir);
+    console.log(`[WebpToPng] 重命名 ${stats.renamed} 个文件，改写 ${stats.patched} 个 import 描述`);
+    if (stats.missingImport.length) {
+        const preview = stats.missingImport.slice(0, 5).join(', ');
+        console.warn(`[WebpToPng] ${stats.missingImport.length} 个文件未找到对应 import 描述: ${preview}${stats.missingImport.length > 5 ? ' ...' : ''}`);
+    }
+    if (stats.warnings.length) {
+        const preview = stats.warnings.slice(0, 5).join(' | ');
+        console.warn(`[WebpToPng] ${stats.warnings.length} 条警告: ${preview}${stats.warnings.length > 5 ? ' ...' : ''}`);
+    }
+    return stats.renamed > 0;
+};
 const onAfterBuild = async function (options, result) {
     try {
         obfuscateMainJs(options, result);
@@ -575,9 +614,16 @@ const onAfterBuild = async function (options, result) {
     catch (e) {
         console.error(`[taowu-editor] obfuscateMainJs error: ${e?.message}\n${e?.stack}`);
     }
-    // 必须在 generateVersionManifest 之前: 清单 hash / Release 目录复制都要基于清理后的产物
+    // 必须在 generateVersionManifest 之前: 清单 hash / Release 目录复制都要基于处理后的产物
+    let webpConverted = false;
     try {
-        purgeNativePngOnBuild(options, result);
+        webpConverted = convertWebpToPngOnBuild(result);
+    }
+    catch (e) {
+        console.error(`[taowu-editor] convertWebpToPng error: ${e?.message}\n${e?.stack}`);
+    }
+    try {
+        purgeNativePngOnBuild(options, result, webpConverted);
     }
     catch (e) {
         console.error(`[taowu-editor] purgeNativePng error: ${e?.message}\n${e?.stack}`);
