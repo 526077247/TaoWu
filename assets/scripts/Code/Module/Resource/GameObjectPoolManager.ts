@@ -410,9 +410,9 @@ export class GameObjectPoolManager implements IManager {
      */
     private cacheAndInstGameObject(path: string, go: Prefab, instCount: number) {
         this.goPool.set(path, go);
-        if (instCount <= 0)
+        if (instCount < 0)
         {
-            instCount = 1;
+            instCount = 0;
         }
         let cachedInst = this.instCache.get(path);
         if (!cachedInst)

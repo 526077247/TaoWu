@@ -210,18 +210,10 @@ export class UIButton extends UIBaseContainer implements IOnDestroy {
         return this.image.color;
     }
 
-    public setImageAlpha(a: number, changeChild: boolean = false)
+    public setImageAlpha(a: number)
     {
         this.activatingImageComponent();
         this.image.color = new math.Color(this.image.color.r,this.image.color.g, this.image.color.b,a);
-        if (changeChild)
-        {
-            var images = this.image.getComponentsInChildren<Sprite>(Sprite);
-            for (let i = 0; i < images.length; i++)
-            {
-                images[i].color = new math.Color(images[i].color.r,images[i].color.g, images[i].color.b,a);
-            }
-        }
     }
 
     public setBtnGray(isGray: boolean, includeText: boolean, affectInteractable = true){

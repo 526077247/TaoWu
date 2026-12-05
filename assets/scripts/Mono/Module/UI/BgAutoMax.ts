@@ -2,11 +2,12 @@ import { _decorator, Component, UITransform, Size, Vec2} from 'cc';
 import { Define } from '../../Define';
 import { EDITOR } from 'cc/env';
 import { SystemInfoHelper } from '../../Helper/SystemInfoHelper';
-const { ccclass, property, executeInEditMode, requireComponent } = _decorator;
+const { ccclass, property, executeInEditMode, requireComponent, disallowMultiple } = _decorator;
 
 @ccclass('BgAutoMax')
 @requireComponent(UITransform)
 @executeInEditMode(true)
+@disallowMultiple
 export class BgAutoMax extends Component {
 
     rectTransform: UITransform;

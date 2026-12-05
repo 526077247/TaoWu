@@ -1,7 +1,8 @@
 import { _decorator, Component, Node, Label, RichText, Color } from 'cc';
-const { ccclass } = _decorator;
+const { ccclass, disallowMultiple } = _decorator;
 
 @ccclass('TextColorCtrl')
+@disallowMultiple
 export class TextColorCtrl extends Component {
     public m_text: Label;
     private m_text2: RichText;

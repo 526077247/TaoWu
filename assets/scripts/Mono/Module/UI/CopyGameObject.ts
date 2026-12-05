@@ -1,7 +1,8 @@
 import { _decorator, Component, Node, log, error, instantiate } from 'cc';
-const { ccclass, property } = _decorator;
+const { ccclass, property, disallowMultiple } = _decorator;
 
 @ccclass('CopyGameObject')
+@disallowMultiple
 export class CopyGameObject extends Component {
     private startSiblingIndex: number
     private onGetItemCallback: (index:number, node: Node)=>void

@@ -1,5 +1,5 @@
 import { _decorator, Component, Node, UITransform, Vec2, Vec3, Size, view, Enum, Widget } from 'cc';
-const { ccclass, property ,requireComponent, executeInEditMode} = _decorator;
+const { ccclass, property ,requireComponent, executeInEditMode, disallowMultiple} = _decorator;
 
 // 锚点预设枚举
 export enum AnchorPreset {
@@ -24,6 +24,7 @@ export enum AnchorPreset {
 @ccclass('RectTransform')
 @requireComponent(UITransform)
 @executeInEditMode
+@disallowMultiple
 export class RectTransform extends Component {
     // 锚点最小值 (左下角)
     @property

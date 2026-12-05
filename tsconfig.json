@@ -18,6 +18,9 @@
         "./library/packages/*"
       ]
     }
-  }
-  
+  },
+  /* 扩展有各自的 tsconfig 与 dist，不纳入 Cocos 脚本类型检查 */
+  "exclude": [
+    "extensions"
+  ]
 }

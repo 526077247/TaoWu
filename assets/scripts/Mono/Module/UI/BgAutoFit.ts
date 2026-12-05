@@ -2,12 +2,13 @@ import { _decorator, Component, Sprite, SpriteFrame, UITransform, Size} from 'cc
 import { Define } from '../../Define';
 import { EDITOR } from 'cc/env';
 import { SystemInfoHelper } from '../../Helper/SystemInfoHelper';
-const { ccclass, property, executeInEditMode, requireComponent } = _decorator;
+const { ccclass, property, executeInEditMode, requireComponent, disallowMultiple } = _decorator;
 
 @ccclass('BgAutoFit')
 @requireComponent(Sprite)
 @requireComponent(UITransform)
 @executeInEditMode(true)
+@disallowMultiple
 export class BgAutoFit extends Component {
 
     rectTransform: UITransform;

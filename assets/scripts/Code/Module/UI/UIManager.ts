@@ -467,14 +467,14 @@ export class UIManager implements IManager {
      * @param layer 
      * @param exceptUINames 
      */
-    public async closeWindowByLayer(layer: UILayerNames, ...exceptUINames: Array<new()=>any>) {
+    public async closeWindowByLayer(layer: UILayerNames, ...exceptUINames: Array<(new () => any) | UIBaseView | string>) {
         const dictUINames: Set<new()=>any> = new Set<new()=>any>()
     
         if (exceptUINames != null && exceptUINames.length > 0)
         {
             for (let i = 0; i < exceptUINames.length; i++)
             {
-                dictUINames.add(exceptUINames[i]);
+                dictUINames.add(this.getUIName(exceptUINames[i]));
             }
         }
 
