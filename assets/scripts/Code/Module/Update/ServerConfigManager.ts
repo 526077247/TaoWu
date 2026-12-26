@@ -177,7 +177,7 @@ export class ServerConfigManager implements IManager {
     }
 
     private resolveJumpChannel(jumpChannel: string): AppConfig {
-        if (!jumpChannel || !this._updateList?.AppList) return null;
+        if (string.isNullOrEmpty(jumpChannel) || !this._updateList?.AppList) return null;
         const jumpData = this._updateList.AppList[jumpChannel];
         if (!jumpData) return null;
         if (!string.isNullOrEmpty(jumpData.JumpChannel)) {

@@ -2,6 +2,7 @@ import { game, sys } from "cc";
 import { UpdateRes } from "./UpdateRes";
 import { UpdateProcess } from "./UpdateProcess/UpdateProcess";
 import { Log } from "../../../Mono/Module/Log/Log";
+import { TimerManager } from "../../../Mono/Module/Timer/TimerManager";
 import { RawVersionManifest } from "../../../Mono/Module/Resource/VersionManifest";
 import { UIManager } from "../UI/UIManager";
 import { UILayerNames } from "../UI/UILayerNames";
@@ -57,13 +58,13 @@ export class UpdateTask {
     /** 重启游戏 */
     public static restartGame(): void {
         Log.info("[HotUpdate] Restarting game...");
-        setTimeout(() => {
+        TimerManager.instance.newOnceTimer(TimerManager.instance.getTimeNow() + 500, 0, () => {
             if (sys.isNative) {
                 game.restart();
             } else {
                 window.location.reload();
             }
-        }, 500);
+        }, null);
     }
 
     // === MsgBox ===

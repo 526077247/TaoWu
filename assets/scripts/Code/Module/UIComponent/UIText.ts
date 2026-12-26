@@ -20,7 +20,7 @@ export class UIText extends UIBaseContainer implements II18N {
 
     private activatingComponent()
     {
-        if (this.text == null)
+        if (this.text == null && this.text2 == null)
         {
             this.text = this.getNode().getComponent<Label>(Label);
             if (this.text == null)

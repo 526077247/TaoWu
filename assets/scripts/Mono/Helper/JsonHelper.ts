@@ -10,7 +10,7 @@ export class JsonHelper {
      * @param type 要注册的类
      */
     static registerClass<T>(type: new (...args:any[]) => T, className: string, ignoreProps?: string[]): void {
-        if(!className){
+        if(string.isNullOrEmpty(className)){
             className = type.name;
         }
         if (this.typeRegistry.has(className)) {

@@ -94,7 +94,10 @@ namespace TaoWu
                     I18NConfig config = new I18NConfig();
                     config.id = id;
                     config.key = key;
-                    config.value = worksheet.Cells[row, col].Text.Trim();
+                    // 先 Trim 再替换：<br> / &nbsp; 用来占位前导空格，避免被 Trim 吃掉
+                    config.value = worksheet.Cells[row, col].Text.Trim()
+                        .Replace("<br>", " ")
+                        .Replace("&nbsp;", " ");
                     string fieldName = worksheet.Cells[4, col].Text.Trim();
                     if (!list.ContainsKey(fieldName))
                     {

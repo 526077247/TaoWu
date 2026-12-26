@@ -4,6 +4,7 @@ import { ObjectPool } from '../../Core/ObjectPool';
 import { Log } from '../Log/Log';
 import { RawVersionManifest } from './VersionManifest';
 import { PlatformUtils } from '../../Helper/PlatformUtils';
+import * as string from "../../Helper/StringHelper";
 
 export class BundleManager implements IManager {
     private static _instance: BundleManager;
@@ -114,11 +115,11 @@ export class BundleManager implements IManager {
 
         // 浏览器平台: 通过 HTTP 拉取 {urlPrefix}/{version}.bytes
         // urlPrefix 在 loadLocalManifest 中从包内 manifest 已设置
-        if (!!this._remoteURLPrefix) {
+        if (!string.isNullOrEmpty(this._remoteURLPrefix)) {
             try {
                 const url = `${this._remoteURLPrefix}/${savedVersion}.bytes`;
                 const text = await this.fetchRemoteText(url);
-                if (!text) return null;
+                if (string.isNullOrEmpty(text)) return null;
                 const manifest = JSON.parse(text) as RawVersionManifest;
                 Log.info(`[BundleManager] Loaded saved remote manifest from ${url}, version: ${manifest.v}`);
                 return manifest;
@@ -264,7 +265,7 @@ export class BundleManager implements IManager {
      */
     private registerBundlePreload(name: string): void {
         const System = (globalThis as any).System;
-        if (!System || !name) return;
+        if (!System || string.isNullOrEmpty(name)) return;
         // 与空桩一致: chunks:///_virtual/{name} 注册为一个空模块
         try {
             System.register(`chunks:///_virtual/${name}`, [], (function () { return { execute: function () {} }; }));

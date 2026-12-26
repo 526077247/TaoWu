@@ -1,3 +1,4 @@
+import * as string from "./StringHelper";
 export type ProtoScalarType =
     | "int32" | "uint32" | "int64" | "uint64"
     | "sint32" | "sint64"
@@ -295,7 +296,7 @@ export class ProtoHelper {
      * @param className 类名，缺省取 type.name
      */
     static registerClass<T>(type: new (...args: any[]) => T, className?: string): void {
-        if (!className) {
+        if (string.isNullOrEmpty(className)) {
             className = type.name;
         }
         if (this.typeRegistry.has(className)) {

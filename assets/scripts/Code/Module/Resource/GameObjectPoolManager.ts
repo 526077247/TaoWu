@@ -66,7 +66,7 @@ export class GameObjectPoolManager implements IManager {
             var cnt = this.goInstCountCache.get(path) - (this.instCache.has(path) ? this.instCache.get(path).length : 0);
             if (cnt > 0)
                 Log.info(
-                    `path=${path} goInstCountCache=${this.goInstCountCache.get(path)} instCache=${(this.instCache.has(path) != null ? this.instCache.get(path).length : 0)}`);
+                    `path=${path} goInstCountCache=${this.goInstCountCache.get(path)} instCache=${(this.instCache.has(path) ? this.instCache.get(path).length : 0)}`);
             return cnt == 0 && !this.persistentPathCache.has(path);
         });
     }
@@ -123,20 +123,21 @@ export class GameObjectPoolManager implements IManager {
     /**
      * 异步获取：必要时加载
      * @param path 
+     * @param active 取出时是否激活，传 false 则保持隐藏，由调用方自行显示
      */
-    public async getGameObjectAsync(path: string): Promise<Node>
+    public async getGameObjectAsync(path: string, active: boolean = true): Promise<Node>
     {
         let inst: Node = this.getFromCache(path)
         if (!!inst)
         {
-            this.initInst(inst);
+            this.initInst(inst, active);
             return inst;
         }
         await this.preLoadGameObjectAsync(path, 1);
         inst = this.getFromCache(path)
         if (!!inst)
         {
-            this.initInst(inst);
+            this.initInst(inst, active);
             return inst;
         }
 
@@ -146,13 +147,14 @@ export class GameObjectPoolManager implements IManager {
     /**
      * 同步取已加载的，没加载过则返回null
      * @param path 
+     * @param active 取出时是否激活，传 false 则保持隐藏，由调用方自行显示
      * @returns 
      */
-    public getGameObjectFromPool(path: string): Node {
+    public getGameObjectFromPool(path: string, active: boolean = true): Node {
         const inst: Node = this.getFromCache(path)
         if (!!inst)
         {
-            this.initInst(inst);
+            this.initInst(inst, active);
             return inst;
         }
     }
@@ -370,6 +372,7 @@ export class GameObjectPoolManager implements IManager {
             else 
                 this.goInstCountCache.set(path, 1);
             this.instPathCache.set(inst, path);
+            this.initGoChildCount(path, inst);
             return inst;
         }
         return null;
@@ -378,10 +381,11 @@ export class GameObjectPoolManager implements IManager {
     /**
      * 初始化inst
      * @param inst 
+     * @param active 
      */
-    private initInst(inst: Node) {
+    private initInst(inst: Node, active: boolean = true) {
         if (inst != null) {
-            inst.active = true;
+            inst.active = active;
         }
     }
 
@@ -457,7 +461,7 @@ export class GameObjectPoolManager implements IManager {
     private destroyGameObject(inst: Node)
     {
         const path = this.instPathCache.get(inst);
-        if (!!path)
+        if (!string.isNullOrEmpty(path))
         {
             let count = this.goInstCountCache.get(path)
             if (!!count)
@@ -600,7 +604,7 @@ export class GameObjectPoolManager implements IManager {
     async checkAfter(path: string, inst: Node)
     {
         await TimerManager.instance.waitAsync(2000);
-        if (!!inst && this.checkInstIsInPool(path, inst))
+        if (!!inst && inst.isValid && this.checkInstIsInPool(path, inst))
         {
             var goChildCount = this.goChildrenCountPool.get(path);
             let childsCountMap = new Map<string, number>();

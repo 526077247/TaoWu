@@ -110,7 +110,7 @@ export class I18NManager implements IManager {
         if (!!i18nKey)
         {
             const result = this._i18nTextKeyDic.get(i18nKey);
-            if(!!result)
+            if(!string.isNullOrEmpty(result))
             {
                 return string.format(result, ...paras);
             }

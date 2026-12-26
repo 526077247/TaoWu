@@ -68,7 +68,7 @@ class SoundItem {
     }
 
     private async getOnlineClip(url: string, retryCount: number = 3): Promise<AudioClip> {
-        if (!url) return null;
+        if (string.isNullOrEmpty(url)) return null;
 
         let clip: AudioClip = null;
         for (let i = 0; i < retryCount; i++) {
@@ -205,7 +205,7 @@ export class SoundManager implements IManager {
 
     // region Music Control
     playMusic(path: string, token?: ETCancellationToken): bigint {
-        if (!path) return 0n;
+        if (string.isNullOrEmpty(path)) return 0n;
         
         if (this.curMusic != null && this.curMusic.path == path)
         {
@@ -250,7 +250,7 @@ export class SoundManager implements IManager {
     // region Sound Effects
     playSound(path: string, token?: ETCancellationToken, loop: boolean = false): bigint {
         if (this.soundVolume <= 0) return 0n;
-        if (!path) return 0n;
+        if (string.isNullOrEmpty(path)) return;
         
         const audioSource = this.getAudioSource();
         if (!audioSource) return 0n;
@@ -267,7 +267,7 @@ export class SoundManager implements IManager {
 
     async playSoundAsync(path: string, token?: ETCancellationToken): Promise<void> {
         if (this.soundVolume <= 0) return ;
-        if (!path) return;
+        if (string.isNullOrEmpty(path)) return;
         
         const audioSource = this.getAudioSource();
         if (!audioSource) return;
