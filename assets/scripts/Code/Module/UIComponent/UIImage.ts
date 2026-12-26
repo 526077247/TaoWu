@@ -164,6 +164,7 @@ export class UIImage extends UIBaseContainer implements IOnDestroy, IOnCreate<st
                 ImageLoaderManager.instance.releaseOnlineImage(url);
                 return;
             }
+            this.image.enabled = true;
             this.setSprite(sprite);
             if(setSizeType == SizeType.NativeSize)
                 this.setNativeSize();
@@ -206,6 +207,7 @@ export class UIImage extends UIBaseContainer implements IOnDestroy, IOnCreate<st
     public setImageAlpha(a: number)
     {
         this.activatingComponent();
+        if(this.image?.color == null) return;
         this.image.color = new math.Color(this.image.color.r,this.image.color.g, this.image.color.b,a);
     }
 

@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import * as JavaScriptObfuscator from 'javascript-obfuscator';
 import { purgeNativePng } from './native-purge';
+import { dedupeWechatSplash } from './wechat-splash';
 import { convertWebpToPng } from './webp-to-png';
 
 // Cocos Creator 3.x 在 Web / 小游戏端依赖的关键标识符。
@@ -535,27 +536,19 @@ function isMiniGamePlatform(platform: string): boolean {
 
 /**
  * 纯平台判定：小游戏自动开启 WebP→PNG，非小游戏一律关闭，无面板开关。
- * 真正是否转换由产物里有无 webp 决定（见 convertWebpToPngOnBuild），
- * 避免 astc 等压缩方案的小游戏被无谓跳过 PNG 清理。
  */
 function shouldConvertWebpToPng(result: IBuildResult): boolean {
     return isMiniGamePlatform(readBuildPlatform(result.paths.settings));
 }
 
-const purgeNativePngOnBuild = (options: IBuildTaskOption, result: IBuildResult, webpConverted: boolean) => {
+const purgeNativePngOnBuild = (options: IBuildTaskOption, result: IBuildResult) => {
     const pkgConfig = options.packages["taowu-editor"] || {};
-    // webp→png 转换会把压缩纹理改成 .png，而 purge 正是按 .png 扫描并删除"已并入图集"的原生图。
-    // 两者互斥：只有确实转换过文件时才跳过清理，避免误删改名后的纹理。
-    if (webpConverted) {
-        console.log('[NativePng] 已转换 WebP→PNG，跳过 PNG 清理以避免误删改名后的纹理');
-        return;
-    }
     if (pkgConfig.purgeNativePng === false) {
         console.log('[NativePng] 未启用，跳过');
         return;
     }
     const rawPlatform = readBuildPlatform(result.paths.settings);
-    if (NATIVE_PLATFORMS.has(rawPlatform)) {
+    if (!rawPlatform || NATIVE_PLATFORMS.has(rawPlatform)) {
         console.log(`[NativePng] 当前平台 ${rawPlatform} 不参与清理，跳过`);
         return;
     }
@@ -565,16 +558,16 @@ const purgeNativePngOnBuild = (options: IBuildTaskOption, result: IBuildResult, 
     const backupDir = pkgConfig.purgeNativePngBackup
         ? path.resolve(projectDir, 'temp', 'backup', 'native_png', path.basename(result.paths.dir))
         : '';
-    purgeNativePng({ buildDir: result.paths.dir, projectDir, backupDir });
+    purgeNativePng({ buildDir: result.paths.dir, projectDir, backupDir, verifyWebpAtlas: isMiniGamePlatform(rawPlatform) });
 };
 
 /**
  * 小游戏白名单不含 .webp：压缩纹理改名 .png + import fmt 4→0。
  * 必须在 generateVersionManifest 之前执行，保证清单 hash 与 Release/CDN 副本都基于转换后的产物。
  */
-const convertWebpToPngOnBuild = (result: IBuildResult): boolean => {
+const convertWebpToPngOnBuild = (result: IBuildResult): void => {
     if (!shouldConvertWebpToPng(result)) {
-        return false;
+        return;
     }
     const stats = convertWebpToPng(result.paths.dir);
     console.log(`[WebpToPng] 重命名 ${stats.renamed} 个文件，改写 ${stats.patched} 个 import 描述`);
@@ -586,7 +579,6 @@ const convertWebpToPngOnBuild = (result: IBuildResult): boolean => {
         const preview = stats.warnings.slice(0, 5).join(' | ');
         console.warn(`[WebpToPng] ${stats.warnings.length} 条警告: ${preview}${stats.warnings.length > 5 ? ' ...' : ''}`);
     }
-    return stats.renamed > 0;
 };
 
 export const onAfterBuild: BuildHook.onAfterBuild = async function (options: IBuildTaskOption, result: IBuildResult) {
@@ -596,16 +588,22 @@ export const onAfterBuild: BuildHook.onAfterBuild = async function (options: IBu
         console.error(`[taowu-editor] obfuscateMainJs error: ${e?.message}\n${e?.stack}`);
     }
     // 必须在 generateVersionManifest 之前: 清单 hash / Release 目录复制都要基于处理后的产物
-    let webpConverted = false;
     try {
-        webpConverted = convertWebpToPngOnBuild(result);
+        convertWebpToPngOnBuild(result);
     } catch (e: any) {
         console.error(`[taowu-editor] convertWebpToPng error: ${e?.message}\n${e?.stack}`);
+        throw e;
     }
     try {
-        purgeNativePngOnBuild(options, result, webpConverted);
+        purgeNativePngOnBuild(options, result);
     } catch (e: any) {
         console.error(`[taowu-editor] purgeNativePng error: ${e?.message}\n${e?.stack}`);
+    }
+    try {
+        const saved = dedupeWechatSplash(result.paths.dir, result.paths.settings);
+        if (saved) console.log('[WechatSplash] 启动图去重，节省 ' + saved + ' bytes');
+    } catch (e: any) {
+        console.warn('[WechatSplash] 保留原配置', e);
     }
     try {
         generateVersionManifest(options, result);

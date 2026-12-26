@@ -8,7 +8,7 @@
  * 而图集本身已经把这些像素打进一张 ASTC 大图。这些副本在运行时不会被采样,
  * 却占了包体里相当一部分体积 (数量与图集规模成正比)。
  *
- * 判据 (源侧, 不看产物)
+ * 源侧初筛（小游戏还要校验产物中的图集引用）
  * ---------------------
  * ① 扫 assets 下所有 *.pac.meta, 得到「图集目录」集合 —— 这些目录里的图片会被
  *    auto-atlas 打包进同一个大图。
@@ -335,6 +335,64 @@ function purgeNativePng(opts) {
             }
         }
     }
+    // 小游戏的 WebP 已改名为 .png。按打包后的 SpriteFrame 依赖核对图集，不能仅凭目录删除。
+    const dependencies = new Set();
+    const verified = new Set();
+    if (opts.verifyWebpAtlas) {
+        if (warnings.length)
+            throw new Error(warnings.join('; '));
+        const textures = new Set();
+        for (const c of candidates) {
+            const data = fs.readFileSync(c.png);
+            if (data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP') {
+                textures.add(path.join(c.bundle, c.uuid + '@6c48a'));
+            }
+        }
+        for (const { cfg, cfgPath, uuids } of cfgCache.values()) {
+            const bundle = path.dirname(cfgPath);
+            // 跨分包共享图集由 redirect 中的 UUID 下标和 deps 下标定位。
+            const owners = new Map();
+            const redirect = cfg.redirect ?? [];
+            for (let i = 0; i < redirect.length; i += 2) {
+                const dep = cfg.deps?.[redirect[i + 1]];
+                owners.set(uuids[redirect[i]], dep ? path.join(path.dirname(bundle), dep) : '');
+            }
+            const dir = path.join(bundle, 'import');
+            if (!fs.existsSync(dir))
+                continue;
+            for (const sub of fs.readdirSync(dir)) {
+                const folder = path.join(dir, sub);
+                if (!fs.statSync(folder).isDirectory())
+                    continue;
+                for (const name of fs.readdirSync(folder)) {
+                    if (!name.endsWith('.json'))
+                        continue;
+                    const packed = JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8'));
+                    const refs = packed[1];
+                    if (!Array.isArray(refs))
+                        continue;
+                    for (const ref of refs)
+                        dependencies.add(ref);
+                    // Creator 3.8 的 packs 按下标对应序列化对象，最后一列是依赖索引。
+                    const ids = cfg.packs?.[name.split('.')[0]];
+                    if (!Array.isArray(ids))
+                        continue;
+                    ids.forEach((idx, i) => {
+                        const frame = uuids[idx];
+                        const row = packed[5]?.[i];
+                        if (!frame?.endsWith('@f9941') || !row?.[0]?.[0]?.rect || row[5]?.length !== 1)
+                            return;
+                        if (packed[2]?.[row[4]?.[0]] !== '_textureSource')
+                            return;
+                        const texture = refs[row[5][0]];
+                        if (typeof texture === 'string' && textures.has(path.join(owners.get(texture) ?? bundle, texture))) {
+                            verified.add(path.join(bundle, frame.slice(0, -6)));
+                        }
+                    });
+                }
+            }
+        }
+    }
     // ---------- 2. 源侧判据: 图集目录 + uuid->源路径 ----------
     const atlasDirs = collectAtlasDirs(projectDir, assetRoots, warnings);
     const dropDirs = new Set();
@@ -399,6 +457,14 @@ function purgeNativePng(opts) {
         for (let j = 0; j + 1 < nat.length; j += 2) {
             if (idxs.has(nat[j]))
                 pairs.push({ pos: j, idx: nat[j], md5: nat[j + 1] });
+        }
+        if (opts.verifyWebpAtlas && (!verified.has(path.join(c.bundle, cu)) || dependencies.has(cu) || dependencies.has(cu + '@6c48a')
+            // 微信未启用 MD5 时没有 native 版本登记。
+            || (c.fileMd5 ? pairs.length !== 1 || pairs[0].md5 !== c.fileMd5 : nat.length !== 0)
+            || fs.readFileSync(c.png).toString('hex', 0, 8) !== '89504e470d0a1a0a')) {
+            kept.push({ png: toPosix(c.png), size: c.size, reason: 'unverified-atlas' });
+            keptByReason['unverified-atlas'] = (keptByReason['unverified-atlas'] || 0) + 1;
+            continue;
         }
         if (!pairs.length) {
             // 登记已被摘除 (上次运行中断留下的文件), 文件本身仍冗余, 可删
@@ -511,7 +577,7 @@ function purgeNativePng(opts) {
     // ---------- 删文件 ----------
     let removed = 0;
     for (const a of actions) {
-        if (!fs.existsSync(a.png))
+        if (!writtenCfg[a.cfgPath] || !fs.existsSync(a.png))
             continue;
         if (removeWithRetry(a.png))
             removed++;
