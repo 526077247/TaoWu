@@ -159,7 +159,7 @@ export class UIMainView extends UIBaseView implements IOnCreate, IOnEnable, IOnW
                 this.welcome.setActive(false);
                 this.loopGridView.setActive(false);
                 this.loopListView2.setActive(true);
-                this.loopListView2.setListItemCount(200);//无限列表需要修改编译ScrollView引擎源码以支持修改滑动速度,否则滑动惯性会有问题
+                this.loopListView2.setListItemCount(-1);
                 this.loopListView2.refreshAllShownItem();
                 break;
             default:

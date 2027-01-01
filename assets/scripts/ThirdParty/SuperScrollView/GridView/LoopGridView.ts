@@ -1,6 +1,7 @@
 import { _decorator, Component, Node, Vec2, Vec3, instantiate, Prefab, ScrollView, UITransform, EventTouch, Mask, Enum, ScrollBar } from 'cc';
 import { ClickEventListener } from '../Common/ClickEventListener';
 import { GridFixedType, GridItemArrangeType, RowColumnPair, SnapStatus } from '../Common/CommonDefine';
+import { ItemPosMgr } from '../Common/ItemPosMgr';
 import { GridItemGroup } from './GridItemGroup';
 import { GridItemPool } from './GridItemPool';
 import { LoopGridViewItem } from './LoopGridViewItem';
@@ -140,6 +141,16 @@ export class LoopGridView extends Component {
         return this.mitemPrefabDataList;
     }
     
+    // 当前 Content 第 0 行或第 0 列对应的逻辑组号。
+    private groupOrigin = 0;
+    private centerGroup = 0;
+
+    public get isInfinite(): boolean { return this.mitemTotalCount === -1; }
+
+    private get verticalGroups(): boolean {
+        return this.mgridFixedType === GridFixedType.ColumnCountFixed;
+    }
+
     public get itemTotalCount(): number {
         return this.mitemTotalCount;
     }
@@ -236,8 +247,8 @@ export class LoopGridView extends Component {
         
         this.mlistViewInited = true;
         
-        if (itemTotalCount < 0) {
-            console.error("itemTotalCount is < 0");
+        if (itemTotalCount < -1) {
+            console.error("itemTotalCount is < -1");
             itemTotalCount = 0;
         }
         
@@ -275,6 +286,7 @@ export class LoopGridView extends Component {
         this.mcurSnapData.clear();
         this.mitemTotalCount = itemTotalCount;
         this.updateAllGridSetting();
+        if (this.isInfinite) this.movePanelToItemByIndex(0);
 
         this._lastScrollOffset = this.scrollView.getScrollOffset().clone();
         this._lastScrollOffsetTime = Date.now();
@@ -305,17 +317,34 @@ export class LoopGridView extends Component {
     }
     
     public setListItemCount(itemCount: number, resetPos: boolean = true): void {
-        if (itemCount < 0) {
+        if (itemCount < -1) {
             return;
         }
         
         if (itemCount === this.mitemTotalCount) {
+            if (this.isInfinite && resetPos) this.movePanelToItemByIndex(0);
             return;
         }
         
         this.mcurSnapData.clear();
+        const modeChanged = this.isInfinite !== (itemCount === -1);
+        let anchorIndex = 0;
+        const offset = new Vec2();
+        if (modeChanged && !resetPos && this.mitemGroupList.length) {
+            const pos = this.mcontainerTrans.node.position;
+            const pair = this.getCeilItemRowColumnAtGivenAbsPos(Math.abs(pos.x), Math.abs(pos.y));
+            anchorIndex = this.getItemIndexByRowColumn(pair.mRow, pair.mColumn);
+            if (itemCount === -1 || (anchorIndex >= 0 && anchorIndex < itemCount)) {
+                const local = this.getItemPos(pair.mRow, pair.mColumn);
+                offset.set(pos.x + local.x, pos.y + local.y);
+            }
+        }
+        if (modeChanged) {
+            this.mscrollView.stopAutoScroll();
+            this.recycleAllItem();
+            this.groupOrigin = 0;
+        }
         this.mitemTotalCount = itemCount;
-        this.updateColumnRowCount();
         this.updateContentSize();
         this.forceToCheckContentPos();
         
@@ -325,11 +354,12 @@ export class LoopGridView extends Component {
             return;
         }
         
+        if (modeChanged) this.movePanelToItemByIndex(anchorIndex, offset.x, offset.y);
         this.vaildAndSetContainerPos();
         this.updateGridViewContent();
         this.clearAllTmpRecycledItem();
         
-        if (resetPos) {
+        if (resetPos && !modeChanged) {
             this.movePanelToItemByRowColumn(0, 0);
         }
     }
@@ -350,7 +380,7 @@ export class LoopGridView extends Component {
     }
     
     public refreshItemByItemIndex(itemIndex: number): void {
-        if (itemIndex < 0 || itemIndex >= this.itemTotalCount) {
+        if (!this.isInfinite && (itemIndex < 0 || itemIndex >= this.itemTotalCount)) {
             return;
         }
         
@@ -419,11 +449,11 @@ export class LoopGridView extends Component {
     }
     
     public setSnapTargetItemRowColumn(row: number, column: number): void {
-        if (row < 0) {
+        if (row < 0 && (!this.isInfinite || !this.verticalGroups)) {
             row = 0;
         }
         
-        if (column < 0) {
+        if (column < 0 && (!this.isInfinite || this.verticalGroups)) {
             column = 0;
         }
         
@@ -454,11 +484,11 @@ export class LoopGridView extends Component {
             return;
         }
         
-        if (itemIndex >= this.itemTotalCount) {
+        if (!this.isInfinite && itemIndex >= this.itemTotalCount) {
             itemIndex = this.itemTotalCount - 1;
         }
         
-        if (itemIndex < 0) {
+        if (!this.isInfinite && itemIndex < 0) {
             itemIndex = 0;
         }
         
@@ -477,6 +507,10 @@ export class LoopGridView extends Component {
             return;
         }
         
+        if (this.isInfinite) {
+            this.recycleAllItem();
+            this.groupOrigin = (this.verticalGroups ? row : column) - this.centerGroup;
+        }
         const itemPos = this.getItemPos(row, column);
         let pos = this.mcontainerTrans.node.getPosition();
         
@@ -551,22 +585,24 @@ export class LoopGridView extends Component {
     }
     
     public getRowColumnByItemIndex(itemIndex: number): RowColumnPair {
-        if (itemIndex < 0) {
+        if (!this.isInfinite && itemIndex < 0) {
             itemIndex = 0;
         }
         
         if (this.mgridFixedType === GridFixedType.ColumnCountFixed) {
             const row = Math.floor(itemIndex / this.mfixedRowOrColumnCount);
-            const column = itemIndex % this.mfixedRowOrColumnCount;
+            const column = itemIndex - row * this.mfixedRowOrColumnCount;
             return new RowColumnPair(row, column);
         } else {
             const column = Math.floor(itemIndex / this.mfixedRowOrColumnCount);
-            const row = itemIndex % this.mfixedRowOrColumnCount;
+            const row = itemIndex - column * this.mfixedRowOrColumnCount;
             return new RowColumnPair(row, column);
         }
     }
     
     public getItemAbsPos(row: number, column: number): Vec2 {
+        if (this.verticalGroups) row -= this.groupOrigin;
+        else column -= this.groupOrigin;
         const x = this.mstartPadding.x + column * this.mitemSizeWithPadding.x;
         const y = this.mstartPadding.y + row * this.mitemSizeWithPadding.y;
         return new Vec2(x, y);
@@ -591,7 +627,7 @@ export class LoopGridView extends Component {
     }
     
     public getShownItemByItemIndex(itemIndex: number): LoopGridViewItem | null {
-        if (itemIndex < 0 || itemIndex >= this.itemTotalCount) {
+        if (!this.isInfinite && (itemIndex < 0 || itemIndex >= this.itemTotalCount)) {
             return null;
         }
         
@@ -626,7 +662,6 @@ export class LoopGridView extends Component {
     public updateAllGridSetting(): void {
         this.updateStartEndPadding();
         this.updateItemSize();
-        this.updateColumnRowCount();
         this.updateContentSize();
         this.forceSnapUpdateCheck();
         this.forceToCheckContentPos();
@@ -639,7 +674,6 @@ export class LoopGridView extends Component {
         
         this.mgridFixedType = fixedType;
         this.mfixedRowOrColumnCount = count;
-        this.updateColumnRowCount();
         this.updateContentSize();
         
         if (this.mitemGroupList.length === 0) {
@@ -706,6 +740,7 @@ export class LoopGridView extends Component {
     }
     
     public updateContentSize(): void {
+        this.updateColumnRowCount();
         const width = this.mstartPadding.x + this.mcolumnCount * this.mitemSizeWithPadding.x - this.mitemPadding.x + this.mendPadding.x;
         const height = this.mstartPadding.y + this.mrowCount * this.mitemSizeWithPadding.y - this.mitemPadding.y + this.mendPadding.y;
         
@@ -743,6 +778,7 @@ export class LoopGridView extends Component {
             return;
         }
         
+        if (this.isInfinite) this.recenterGrid();
         this.updateCurFrameItemRangeData();
         
         if (this.mgridFixedType === GridFixedType.ColumnCountFixed) {
@@ -869,6 +905,19 @@ export class LoopGridView extends Component {
     }
     
     public updateColumnRowCount(): void {
+        if (this.isInfinite) {
+            const vertical = this.verticalGroups;
+            const step = vertical ? this.mitemSizeWithPadding.y : this.mitemSizeWithPadding.x;
+            const view = vertical ? this.viewPortHeight : this.viewPortWidth;
+            if (!(step > 0) || !(this.mfixedRowOrColumnCount > 0)) {
+                throw new Error("Infinite grid requires positive group size and fixed count");
+            }
+            this.centerGroup = 2 * Math.ceil(ItemPosMgr.scrollMargin(view) / step);
+            const span = 2 * this.centerGroup + Math.ceil(view / step) + 1;
+            this.mcolumnCount = vertical ? this.mfixedRowOrColumnCount : span;
+            this.mrowCount = vertical ? span : this.mfixedRowOrColumnCount;
+            return;
+        }
         if (this.mgridFixedType === GridFixedType.ColumnCountFixed) {
             this.mcolumnCount = this.mfixedRowOrColumnCount;
             this.mrowCount = Math.floor(this.mitemTotalCount / this.mcolumnCount);
@@ -1027,7 +1076,7 @@ export class LoopGridView extends Component {
     
     private getNewItemByRowColumn(row: number, column: number): LoopGridViewItem | null {
         const itemIndex = this.getItemIndexByRowColumn(row, column);
-        if (itemIndex < 0 || itemIndex >= this.itemTotalCount) {
+        if (!this.isInfinite && (itemIndex < 0 || itemIndex >= this.itemTotalCount)) {
             return null;
         }
         
@@ -1052,9 +1101,11 @@ export class LoopGridView extends Component {
         row = Math.max(0, Math.min(row, this.mrowCount - 1));
         column = Math.max(0, Math.min(column, this.mcolumnCount - 1));
         
+        if (this.verticalGroups) row += this.groupOrigin;
+        else column += this.groupOrigin;
         return new RowColumnPair(row, column);
     }
-    
+
     protected update(dt: number): void {
         if (!this.mlistViewInited) return;
         const now = Date.now();
@@ -1116,6 +1167,36 @@ export class LoopGridView extends Component {
         return new Vec2(newX, newY);
     }
     
+    // 按整行或整列回中，同时反向移动子节点，已显示项的逻辑索引保持不变。
+    private recenterGrid(): void {
+        const vertical = this.verticalGroups;
+        const step = vertical ? this.mitemSizeWithPadding.y : this.mitemSizeWithPadding.x;
+        const p = this.mcontainerTrans.node.position;
+        const fromTop = this.marrangeType === GridItemArrangeType.TopLeftToBottomRight ||
+            this.marrangeType === GridItemArrangeType.TopRightToBottomLeft;
+        const fromLeft = this.marrangeType === GridItemArrangeType.TopLeftToBottomRight ||
+            this.marrangeType === GridItemArrangeType.BottomLeftToTopRight;
+        const direction = vertical ? (fromTop ? 1 : -1) : (fromLeft ? -1 : 1);
+        const distance = direction * (vertical ? p.y : p.x);
+        const padding = vertical ? this.mstartPadding.y : this.mstartPadding.x;
+        const shift = Math.round((distance - padding) / step) - this.centerGroup;
+        if (Math.abs(shift) * 2 < this.centerGroup) return;
+
+        this.groupOrigin += shift;
+        const offset = direction * shift * step;
+        const dx = vertical ? 0 : offset;
+        const dy = vertical ? offset : 0;
+        for (const group of this.mitemGroupList) {
+            for (let item = group.first; item; item = item.nextItem) {
+                const pos = item.node.position;
+                item.node.setPosition(pos.x + dx, pos.y + dy, pos.z);
+            }
+        }
+        ItemPosMgr.rebaseScrollContent(this.mscrollView, -dx, -dy);
+        this.forceToCheckContentPos();
+        this.forceSnapUpdateCheck();
+    }
+
     private updateCurFrameItemRangeData(): void {
         const distVector2 = this.getContainerMovedDistance();
         
@@ -1158,7 +1239,7 @@ export class LoopGridView extends Component {
         }
         
         while (group.last && 
-              (group.last.column > maxColumn || group.last.itemIndex >= this.itemTotalCount)) {
+              (group.last.column > maxColumn || (!this.isInfinite && group.last.itemIndex >= this.itemTotalCount))) {
             this.recycleItemTmp(group.removeLast());
         }
         
@@ -1203,7 +1284,7 @@ export class LoopGridView extends Component {
         }
         
         while (group.last && 
-              (group.last.row > maxRow || group.last.itemIndex >= this.itemTotalCount)) {
+              (group.last.row > maxRow || (!this.isInfinite && group.last.itemIndex >= this.itemTotalCount))) {
             this.recycleItemTmp(group.removeLast());
         }
         
@@ -1292,7 +1373,8 @@ export class LoopGridView extends Component {
         
         for (let r = row - 1; r <= row + 1; r++) {
             for (let c = column - 1; c <= column + 1; c++) {
-                if (r >= 0 && r < this.mrowCount && c >= 0 && c < this.mcolumnCount) {
+                if (((this.isInfinite && this.verticalGroups) || (r >= 0 && r < this.mrowCount)) &&
+                    ((this.isInfinite && !this.verticalGroups) || (c >= 0 && c < this.mcolumnCount))) {
                     const pos = this.getItemSnapPivotLocalPos(r, c);
                     const distance = pos.subtract(targetPos).lengthSqr();
                     
@@ -1380,7 +1462,7 @@ export class LoopGridView extends Component {
             const snapTargetPos = this.getViewPortSnapPivotLocalPos(posV2);
             const curVal = this.findNearestItemWithLocalPos(snapTargetPos.x, snapTargetPos.y);
             
-            if (curVal.mRow >= 0) {
+            if (curVal.mRow >= 0 || (this.isInfinite && curVal.mColumn >= 0)) {
                 const oldNearestItem = this.mcurSnapNearestItemRowColumn;
                 this.mcurSnapNearestItemRowColumn = curVal;
                 
@@ -1411,7 +1493,7 @@ export class LoopGridView extends Component {
             this.mpadding = param.mPadding;
         }
         
-        if (param.mGridFixedType) {
+        if (param.mGridFixedType != null) {
             this.mgridFixedType = param.mGridFixedType as GridFixedType;
         }
         
@@ -1492,7 +1574,7 @@ export class LoopGridView extends Component {
     }
     
     private getShownGroup(groupIndex: number): GridItemGroup | null {
-        if (groupIndex < 0) return null;
+        if (!this.isInfinite && groupIndex < 0) return null;
         if (this.mitemGroupList.length === 0) return null;
         
         const firstIndex = this.mitemGroupList[0].groupIndex;
@@ -1579,6 +1661,7 @@ export class LoopGridView extends Component {
     private canSnap(): boolean {
         if (this.mIsDraging) return false;
         if (!this.isContainerTransCanMove()) return false;
+        if (this.isInfinite) return !this.mscrollView.isAutoScrolling();
         
         // 检查滚动速度
         if (this.mscrollView) {

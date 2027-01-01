@@ -1,3 +1,5 @@
+import type { ScrollView, Vec3 } from 'cc';
+
 export class ItemSizeGroup {
     public mItemSizeArray: number[];
     public mItemStartPosArray: number[];
@@ -133,6 +135,35 @@ export class ItemSizeGroup {
 }
 
 export class ItemPosMgr {
+    // 两端留出空白，避免快速滑动时 ScrollView 在下一次补项前就判定到达边界。
+    public static scrollMargin(viewSize: number): number {
+        return Math.max(4096, viewSize * 4);
+    }
+
+    // Cocos 3.8 的自动滚动按绝对起点插值。仅在子节点反向平移、画面不变时使用。
+    public static rebaseScrollContent(view: ScrollView, dx: number, dy: number): void {
+        if (!dx && !dy) return;
+        const content = view.content;
+        const pos = content.position;
+        content.setPosition(pos.x + dx, pos.y + dy, pos.z);
+
+        // 将对引擎内部字段的依赖限制在这里，保留原有的时间进度和目标位移。
+        const state = view as unknown as {
+            _outOfBoundaryAmountDirty: boolean;
+            _autoScrollStartPosition: Vec3;
+            _autoScrollBraking: boolean;
+            _autoScrollBrakingStartPosition: Vec3;
+        };
+        state._outOfBoundaryAmountDirty = true;
+        if (!view.isAutoScrolling()) return;
+        state._autoScrollStartPosition.x += dx;
+        state._autoScrollStartPosition.y += dy;
+        if (state._autoScrollBraking) {
+            state._autoScrollBrakingStartPosition.x += dx;
+            state._autoScrollBrakingStartPosition.y += dy;
+        }
+    }
+
     public static readonly mItemMaxCountPerGroup: number = 100;
     
     private mItemSizeGroupList: ItemSizeGroup[] = [];

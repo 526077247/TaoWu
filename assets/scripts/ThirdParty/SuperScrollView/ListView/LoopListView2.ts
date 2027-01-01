@@ -85,6 +85,8 @@ export class LoopListView2 extends Component {
     private viewPortRectTransform: UITransform = null;
     private itemDefaultWithPaddingSize: number = 20;
     private mItemTotalCount: number = 0;
+    private savedScrollBar = true;
+    private savedElastic = true;
     private mIsVertList: boolean = false;
     private onGetItemByIndex: (list: LoopListView2, index: number) => LoopListViewItem2 = null;
     private itemWorldCorners: Vec3[] = [new Vec3(), new Vec3(), new Vec3(), new Vec3()];
@@ -99,18 +101,14 @@ export class LoopListView2 extends Component {
     private distanceForRecycle1: number = 300;
     private distanceForNew1: number = 200;
     private mIsDraging: boolean = false;
-    private pointerEventData: EventTouch = null;
     private lastItemIndex: number = 0;
     private lastItemPadding: number = 0;
     private smoothDumpVel: number = 0;
     private smoothDumpRate: number = 0.3;
     private snapFinishThreshold: number = 0.1;
     private snapVecThreshold: number = 145;
-    private lastFrameContainerPos: Vec3 = new Vec3();
    
     private mCurSnapNearestItemIndex: number = -1;
-    private adjustedVec: Vec2 = new Vec2();
-    private needAdjustVec: boolean = false;
     private leftSnapUpdateExtraCount: number = 1;
     private scrollBarClickEventListener: ClickEventListener = null;
     private curSnapData: SnapData = new SnapData();
@@ -131,6 +129,26 @@ export class LoopListView2 extends Component {
     get itemPrefabDataList(): ItemPrefabConfData[] { return this.mItemPrefabDataList; }
     get itemList(): LoopListViewItem2[] { return this.mItemList; }
     get isVertList(): boolean { return this.mIsVertList; }
+    get isInfinite(): boolean { return this.mItemTotalCount < 0; }
+
+    private setCountAndScrollMode(count: number): void {
+        if (this.isInfinite !== (count < 0)) {
+            this.mScrollRect.stopAutoScroll();
+            if (count < 0) {
+                this.savedScrollBar = this.mSupportScrollBar;
+                this.savedElastic = this.mScrollRect.elastic;
+                this.mSupportScrollBar = false;
+                this.mScrollRect.elastic = false;
+            } else {
+                this.mSupportScrollBar = this.savedScrollBar;
+                this.mScrollRect.elastic = this.savedElastic;
+            }
+            this.curReadyMinItemIndex = this.curReadyMaxItemIndex = 0;
+        }
+        this.mItemTotalCount = count;
+        this.itemPosMgr.setItemMaxCount(this.mSupportScrollBar ? count : 0);
+    }
+
     get itemTotalCount(): number { return this.mItemTotalCount; }
     get containerTrans(): UITransform { return this.mContainerTrans; }
     get scrollRect(): ScrollView { return this.mScrollRect; }
@@ -158,7 +176,6 @@ export class LoopListView2 extends Component {
         if (this.mIsDraging) return;
         
         this.mIsDraging = true;
-        this.cacheDragPointerEventData(event);
         this.curSnapData.clear();
         if(this.onBeginDragAction != null)
         {
@@ -168,7 +185,6 @@ export class LoopListView2 extends Component {
     
     private onTouchMove(event: EventTouch) {
 
-        this.cacheDragPointerEventData(event);
         if(this.onDragingAction != null)
         {
             this.onDragingAction(event);
@@ -177,7 +193,6 @@ export class LoopListView2 extends Component {
     
     private onTouchEnd(event: EventTouch) {
         this.mIsDraging = false;
-        this.pointerEventData = null;
         if (this.onEndDragAction != null)
         {
             this.onEndDragAction(event);
@@ -187,7 +202,6 @@ export class LoopListView2 extends Component {
     
     private onTouchCancel(event: EventTouch) {
         this.mIsDraging = false;
-        this.pointerEventData = null;
         if (this.onEndDragAction != null)
         {
             this.onEndDragAction(event);
@@ -316,20 +330,7 @@ export class LoopListView2 extends Component {
         }
         this.mListViewInited = true;
         this.resetListView();
-        this.mItemTotalCount = itemTotalCount;
-
-        if (this.mItemTotalCount < 0) {
-            this.mSupportScrollBar = false;
-            if(!(this.mScrollRect as any).velocity){
-                console.log("todo: 更改引擎代码以支持修改速度");
-                this.mScrollRect.elastic = false;
-            }
-        }
-        if (this.mSupportScrollBar) {
-            this.itemPosMgr.setItemMaxCount(this.mItemTotalCount);
-        } else {
-            this.itemPosMgr.setItemMaxCount(0);
-        }
+        this.setCountAndScrollMode(itemTotalCount);
 
         this.curReadyMaxItemIndex = 0;
         this.curReadyMinItemIndex = 0;
@@ -410,7 +411,7 @@ export class LoopListView2 extends Component {
     // 设置列表项数量
     public setListItemCount(itemCount: number, resetPos: boolean = true): void {
         if (itemCount === this.mItemTotalCount) {
-            if (resetPos && itemCount > 0)
+            if (resetPos && itemCount !== 0)
             {
                 this.movePanelToItemIndex(0, 0);
                 return;
@@ -419,20 +420,8 @@ export class LoopListView2 extends Component {
         }
 
         this.curSnapData.clear();
-        this.mItemTotalCount = itemCount;
-        if (this.mItemTotalCount < 0) {
-            this.mSupportScrollBar = false;
-            if(!(this.mScrollRect as any).velocity){
-                console.log("todo: 更改引擎代码以支持修改速度");
-                this.mScrollRect.elastic = false;
-            }
-        }
-
-        if (this.mSupportScrollBar) {
-            this.itemPosMgr.setItemMaxCount(this.mItemTotalCount);
-        } else {
-            this.itemPosMgr.setItemMaxCount(0);
-        }
+        const modeChanged = this.isInfinite !== (itemCount < 0);
+        this.setCountAndScrollMode(itemCount);
 
         if (this.mItemTotalCount === 0) {
             this.curReadyMaxItemIndex = 0;
@@ -445,7 +434,7 @@ export class LoopListView2 extends Component {
             return;
         }
 
-        if (this.curReadyMaxItemIndex >= this.mItemTotalCount) {
+        if (!this.isInfinite && this.curReadyMaxItemIndex >= this.mItemTotalCount) {
             this.curReadyMaxItemIndex = this.mItemTotalCount - 1;
         }
 
@@ -453,19 +442,28 @@ export class LoopListView2 extends Component {
         this.needCheckNextMaxItem = true;
         this.needCheckNextMinItem = true;
 
-        if (resetPos) {
-            this.movePanelToItemIndex(0, 0);
-            return;
+        if (modeChanged && !resetPos && this.mItemList.length) {
+            // 切换坐标系时按视口内首个起点定位，避免沿用旧 Content 的绝对坐标。
+            const axis = this.mIsVertList ? 'y' : 'x';
+            const sign = this.arrangeType === ListItemArrangeType.TopToBottom ||
+                this.arrangeType === ListItemArrangeType.RightToLeft ? -1 : 1;
+            const origin = this.mContainerTrans.node.position[axis];
+            for (const item of this.mItemList) {
+                const offset = sign * (item.node.position[axis] + origin);
+                if (offset < 0) continue;
+                const index = item.itemIndex;
+                this.movePanelToItemIndex(this.isInfinite ? index : Math.max(0, index), offset);
+                return;
+            }
         }
-
-        if (this.mItemList.length === 0) {
+        if (modeChanged || resetPos || !this.mItemList.length) {
             this.movePanelToItemIndex(0, 0);
             return;
         }
 
         const maxItemIndex = this.mItemTotalCount - 1;
         const lastItemIndex = this.mItemList[this.mItemList.length - 1].itemIndex;
-        if (lastItemIndex <= maxItemIndex) {
+        if (this.isInfinite || lastItemIndex <= maxItemIndex) {
             this.updateContentSize();
             this.updateAllShownItemsPos();
             return;
@@ -612,7 +610,7 @@ export class LoopListView2 extends Component {
         if (this.mItemTotalCount === 0) return;
         if (itemIndex < 0 && this.mItemTotalCount > 0) return;
         
-        if (itemIndex >= this.mItemTotalCount) {
+        if (!this.isInfinite && itemIndex >= this.mItemTotalCount) {
             itemIndex = this.mItemTotalCount - 1;
         }
         
@@ -625,6 +623,11 @@ export class LoopListView2 extends Component {
         
         let pos: Vec3 = new Vec3();
         const containerPos = this.mContainerTrans.node.getPosition().clone();
+        if (this.isInfinite) {
+            // 跳转时先回到缓冲区中间，避免旧坐标在 Content 缩小时被截断。
+            if (this.mIsVertList) containerPos.y = -this.firstItemOrigin;
+            else containerPos.x = -this.firstItemOrigin;
+        }
 
         // 垂直列表按 itemPosMgr 的绝对坐标一次定位到位：
         //   item.localY = -itemPos（BottomToTop 取正），content.y = itemPos - offset（BottomToTop 取反）
@@ -680,7 +683,7 @@ export class LoopListView2 extends Component {
         newItem.node.setPosition(pos);
 
         // 先摆好 content，再让 updateListView 按世界坐标补齐邻居项
-        if (this.mIsVertList) {
+        if (this.mIsVertList || this.isInfinite) {
             this.mContainerTrans.node.setPosition(containerPos);
         }
         
@@ -813,6 +816,7 @@ export class LoopListView2 extends Component {
         }
     
         this.updateAllShownItemsPos();
+        if (this.isInfinite) return;
         const viewPortSize = this.viewPortSize;
         const contentSize = this.getContentPanelSize();
     
@@ -984,24 +988,6 @@ export class LoopListView2 extends Component {
     update(dt: number): void {
         if (!this.mListViewInited) return;
 
-        if (this.needAdjustVec) {
-            this.needAdjustVec = false;
-            if(!!(this.mScrollRect as any).velocity)//todo: 更改引擎代码以支持修改速度
-            {
-                if (this.mIsVertList) {
-                    if ((this.mScrollRect as any).velocity.y * this.adjustedVec.y > 0) {
-                        // 调整滚动速度
-                        (this.mScrollRect as any).velocity = this.adjustedVec;
-                    }
-                } else {
-                    if ((this.mScrollRect as any).velocity.x * this.adjustedVec.x > 0) {
-                        // 调整滚动速度
-                        (this.mScrollRect as any).velocity = this.adjustedVec;
-                    }
-                }
-            }
-        }
-
         if (this.mSupportScrollBar) {
             this.itemPosMgr.update(false);
         }
@@ -1018,7 +1004,6 @@ export class LoopListView2 extends Component {
             this.distanceForNew1
         );
         this.clearAllTmpRecycledItem();
-        this.lastFrameContainerPos = this.mContainerTrans.node.position.clone();
     }
 
     // 核心更新逻辑
@@ -1066,6 +1051,11 @@ export class LoopListView2 extends Component {
                 );
             }
         }
+    }
+
+    // 高速滑动跨过整个显示区时，至少保留一项作为下一批索引和位置的参照。
+    private get canRecycleEdge(): boolean {
+        return !this.mIsDraging && (!this.isInfinite || this.mItemList.length > 1);
     }
 
     // 垂直列表更新
@@ -1142,7 +1132,7 @@ export class LoopListView2 extends Component {
             const downPos0 = new Vec3();
             this.viewPortRectTransform.node.inverseTransformPoint(downPos0,this.itemWorldCorners[0]);
     
-            if (!this.mIsDraging && 
+            if (this.canRecycleEdge &&
                 tViewItem0.itemCreatedCheckFrameCount !== this.listUpdateCheckFrameCount &&
                 downPos0.y - this.viewPortRectLocalCorners[1].y > distanceForRecycle0) {
                 
@@ -1164,7 +1154,7 @@ export class LoopListView2 extends Component {
             const downPos1 = new Vec3();
             this.viewPortRectTransform.node.inverseTransformPoint(downPos1,this.itemWorldCorners[0]);
     
-            if (!this.mIsDraging && 
+            if (this.canRecycleEdge &&
                 tViewItem1.itemCreatedCheckFrameCount !== this.listUpdateCheckFrameCount &&
                 this.viewPortRectLocalCorners[0].y - topPos1.y > distanceForRecycle1) {
                 
@@ -1297,7 +1287,7 @@ export class LoopListView2 extends Component {
             const downPos0 = new Vec3();
             this.viewPortRectTransform.node.inverseTransformPoint(downPos0,this.itemWorldCorners[0]);
     
-            if (!this.mIsDraging && 
+            if (this.canRecycleEdge &&
                 tViewItem0.itemCreatedCheckFrameCount !== this.listUpdateCheckFrameCount &&
                 this.viewPortRectLocalCorners[0].y - topPos0.y > distanceForRecycle0) {
                 
@@ -1319,7 +1309,7 @@ export class LoopListView2 extends Component {
             const downPos1 = new Vec3();
             this.viewPortRectTransform.node.inverseTransformPoint(downPos1,this.itemWorldCorners[0]);
     
-            if (!this.mIsDraging && 
+            if (this.canRecycleEdge &&
                 tViewItem1.itemCreatedCheckFrameCount !== this.listUpdateCheckFrameCount &&
                 downPos1.y - this.viewPortRectLocalCorners[1].y > distanceForRecycle1) {
                 
@@ -1459,7 +1449,7 @@ export class LoopListView2 extends Component {
             const rightPos0 = new Vec3();
             this.viewPortRectTransform.node.inverseTransformPoint(rightPos0,this.itemWorldCorners[2]);
     
-            if (!this.mIsDraging && 
+            if (this.canRecycleEdge &&
                 tViewItem0.itemCreatedCheckFrameCount !== this.listUpdateCheckFrameCount &&
                 this.viewPortRectLocalCorners[1].x - rightPos0.x > distanceForRecycle0) {
                 
@@ -1481,7 +1471,7 @@ export class LoopListView2 extends Component {
             const rightPos1 = new Vec3();
             this.viewPortRectTransform.node.inverseTransformPoint(rightPos1,this.itemWorldCorners[2]);
     
-            if (!this.mIsDraging && 
+            if (this.canRecycleEdge &&
                 tViewItem1.itemCreatedCheckFrameCount !== this.listUpdateCheckFrameCount &&
                 leftPos1.x - this.viewPortRectLocalCorners[2].x > distanceForRecycle1) {
                 
@@ -1604,7 +1594,7 @@ export class LoopListView2 extends Component {
             const rightPos0 = new Vec3();
             this.viewPortRectTransform.node.inverseTransformPoint(rightPos0,this.itemWorldCorners[2]);
     
-            if (!this.mIsDraging && 
+            if (this.canRecycleEdge &&
                 tViewItem0.itemCreatedCheckFrameCount !== this.listUpdateCheckFrameCount &&
                 leftPos0.x - this.viewPortRectLocalCorners[2].x > distanceForRecycle0) {
                 
@@ -1626,7 +1616,7 @@ export class LoopListView2 extends Component {
             const rightPos1 = new Vec3();
             this.viewPortRectTransform.node.inverseTransformPoint(rightPos1,this.itemWorldCorners[2]);
     
-            if (!this.mIsDraging && 
+            if (this.canRecycleEdge &&
                 tViewItem1.itemCreatedCheckFrameCount !== this.listUpdateCheckFrameCount &&
                 this.viewPortRectLocalCorners[1].x - rightPos1.x > distanceForRecycle1) {
                 
@@ -1713,7 +1703,7 @@ export class LoopListView2 extends Component {
 
     // 更新内容大小
     private updateContentSize(): void {
-        const size = this.getContentPanelSize();
+        const size = this.getContentPanelSize() + (this.isInfinite ? 2 * ItemPosMgr.scrollMargin(this.viewPortSize) : 0);
         if (this.mIsVertList) {
             if (this.mContainerTrans.height !== size) {
                 this.mContainerTrans.setContentSize(new math.Size(this.mContainerTrans.width, size));
@@ -1745,6 +1735,22 @@ export class LoopListView2 extends Component {
         return size;
     }
 
+    private get firstItemOrigin(): number {
+        if (!this.isInfinite) return 0;
+        const margin = ItemPosMgr.scrollMargin(this.viewPortSize);
+        return this.arrangeType === ListItemArrangeType.TopToBottom ||
+            this.arrangeType === ListItemArrangeType.RightToLeft ? -margin : margin;
+    }
+
+    private offsetContent(dx: number, dy: number): void {
+        if (this.isInfinite) {
+            ItemPosMgr.rebaseScrollContent(this.mScrollRect, dx, dy);
+        } else {
+            const p = this.mContainerTrans.node.position;
+            this.mContainerTrans.node.setPosition(p.x + dx, p.y + dy, p.z);
+        }
+    }
+
     // 更新所有显示项位置
     private updateAllShownItemsPos(): void {
         const count = this.mItemList.length;
@@ -1752,12 +1758,8 @@ export class LoopListView2 extends Component {
             return;
         }
     
-        // 计算调整向量（用于拖动时的速度调整）
-        const currentPos = this.mContainerTrans.node.position.clone();
-        this.adjustedVec = currentPos.subtract(this.lastFrameContainerPos).multiplyScalar(1 / game.deltaTime).toVec2();
-        
         if (this.arrangeType === ListItemArrangeType.TopToBottom) {
-            let pos = 0;
+            let pos = this.firstItemOrigin;
             if (this.mSupportScrollBar) {
                 pos = -this.getItemPos(this.mItemList[0].itemIndex);
             }
@@ -1774,15 +1776,14 @@ export class LoopListView2 extends Component {
             if (d !== 0) {
                 // 正常情况下 d 应接近 0（已测量项的 itemPos 与真实布局一致）。
                 // 偏差超过一屏说明 itemPosMgr 与布局严重不同步，大多是未测量项的默认行高估错，留个告警便于定位。
-                if (Math.abs(d) > this.viewPortSize) {
+                if (!this.isInfinite && Math.abs(d) > this.viewPortSize) {
                     console.warn(`[LoopListView2] 位置补偿异常 d=${d.toFixed(1)} firstIndex=${this.mItemList[0].itemIndex} total=${this.getContentPanelSize().toFixed(0)}`);
                 }
-                const p = this.mContainerTrans.node.position;
-                this.mContainerTrans.node.setPosition(p.x, p.y - d, p.z);
+                this.offsetContent(0, -d);
             }
         } 
         else if (this.arrangeType === ListItemArrangeType.BottomToTop) {
-            let pos = 0;
+            let pos = this.firstItemOrigin;
             if (this.mSupportScrollBar) {
                 pos = this.getItemPos(this.mItemList[0].itemIndex);
             }
@@ -1798,12 +1799,11 @@ export class LoopListView2 extends Component {
             }
             
             if (d !== 0) {
-                const p = this.mContainerTrans.node.position;
-                this.mContainerTrans.node.setPosition(p.x, p.y - d, p.z);
+                this.offsetContent(0, -d);
             }
         } 
         else if (this.arrangeType === ListItemArrangeType.LeftToRight) {
-            let pos = 0;
+            let pos = this.firstItemOrigin;
             if (this.mSupportScrollBar) {
                 pos = this.getItemPos(this.mItemList[0].itemIndex);
             }
@@ -1819,12 +1819,11 @@ export class LoopListView2 extends Component {
             }
             
             if (d !== 0) {
-                const p = this.mContainerTrans.node.position;
-                this.mContainerTrans.node.setPosition(p.x-d, p.y, p.z);
+                this.offsetContent(-d, 0);
             }
         } 
         else if (this.arrangeType === ListItemArrangeType.RightToLeft) {
-            let pos = 0;
+            let pos = this.firstItemOrigin;
             if (this.mSupportScrollBar) {
                 pos = -this.getItemPos(this.mItemList[0].itemIndex);
             }
@@ -1840,17 +1839,8 @@ export class LoopListView2 extends Component {
             }
             
             if (d !== 0) {
-                const p = this.mContainerTrans.node.position;
-                this.mContainerTrans.node.setPosition(p.x-d, p.y, p.z);
+                this.offsetContent(-d, 0);
             }
-        }
-        
-        // 处理拖动状态下的调整
-        if (this.mIsDraging && this.pointerEventData) {
-            if(!!(this.mScrollRect as any).velocity){//todo: 更改引擎代码以支持修改速度
-                (this.mScrollRect as any).velocity = this.adjustedVec;
-            }
-            this.needAdjustVec = true;
         }
     }
 
@@ -2289,6 +2279,7 @@ export class LoopListView2 extends Component {
             }
         }
         
+        if (this.isInfinite) return !this.mScrollRect.isAutoScrolling();
         const scrollOffset = this.mScrollRect.getScrollOffset();
         const v = this.mIsVertList ? Math.abs(scrollOffset.y) : Math.abs(scrollOffset.x);
         
@@ -2505,6 +2496,14 @@ export class LoopListView2 extends Component {
         const count = this.mItemList.length;
         if (count === 0) return;
     
+        if (this.isInfinite) {
+            const first = this.mItemList[0].node.position;
+            if ((this.mIsVertList ? first.y : first.x) !== this.firstItemOrigin) {
+                this.updateAllShownItemsPos();
+            }
+            return;
+        }
+
         const viewMaxSize = this.getContentPanelSize();
         const firstItem = this.mItemList[0];
         const lastItem = this.mItemList[count - 1];
@@ -2626,16 +2625,8 @@ export class LoopListView2 extends Component {
         }
     }
 
-    cacheDragPointerEventData(eventData: EventTouch)
-    {
-        if (this.pointerEventData == null)
-        {
-            this.pointerEventData = eventData;
-        }
-    }
-
     private getNewItemByIndex(index: number): LoopListViewItem2 {
-        if (this.mSupportScrollBar && index < 0) return null;
+        if (!this.isInfinite && index < 0) return null;
         if (this.mItemTotalCount > 0 && index >= this.mItemTotalCount) return null;
         
         
