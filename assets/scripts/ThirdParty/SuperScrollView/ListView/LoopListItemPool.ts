@@ -1,8 +1,8 @@
-import { _decorator, Node, instantiate, Vec3, UITransform } from 'cc';
+import { Node, instantiate, Vec3, Prefab } from 'cc';
 import { LoopListViewItem2 } from './LoopListViewItem2'; // 假设有这个组件
 
 export class ItemPool {
-    private mPrefabObj: Node | null = null;
+    private mPrefabObj: Node | Prefab | null = null;
     private mPrefabName: string = "";
     private mInitCreateCount: number = 1;
     private mPadding: number = 0;
@@ -12,15 +12,15 @@ export class ItemPool {
     private static mCurItemIdCount: number = 0;
     private mItemParent: Node | null = null;
 
-    public init(prefabObj: Node, padding: number, startPosOffset: number, 
+    public init(prefabObj: Node | Prefab, padding: number, startPosOffset: number,
                 createCount: number, parent: Node): void {
         this.mPrefabObj = prefabObj;
-        this.mPrefabName = prefabObj.name;
+        this.mPrefabName = prefabObj instanceof Prefab ? prefabObj.data.name : prefabObj.name;
         this.mInitCreateCount = createCount;
         this.mPadding = padding;
         this.mStartPosOffset = startPosOffset;
         this.mItemParent = parent;
-        prefabObj.active = false;
+        if (prefabObj instanceof Node) prefabObj.active = false;
         
         for (let i = 0; i < this.mInitCreateCount; ++i) {
             const item = this.createItem();
@@ -29,7 +29,6 @@ export class ItemPool {
     }
 
     public clearPool(): void {
-        ItemPool.mCurItemIdCount = 0;
         this.destroyAllItem();
     }
 
@@ -102,16 +101,13 @@ export class ItemPool {
             throw new Error("ItemPool not initialized properly");
         }
 
-        const newNode = instantiate(this.mPrefabObj);
+        const newNode = instantiate(this.mPrefabObj) as Node;
         newNode.parent = this.mItemParent;
         newNode.setPosition(Vec3.ZERO);
         newNode.setScale(Vec3.ONE);
         newNode.setRotationFromEuler(Vec3.ZERO);
         
-        const itemComp = newNode.getComponent(LoopListViewItem2);
-        if (!itemComp) {
-            throw new Error("LoopListViewItem2 component missing on prefab");
-        }
+        const itemComp = newNode.getComponent(LoopListViewItem2) ?? newNode.addComponent(LoopListViewItem2);
         
         itemComp.itemPrefabName = this.mPrefabName;
         itemComp.startPosOffset = this.mStartPosOffset;

@@ -1,6 +1,6 @@
-import { _decorator, Node, Vec3, Prefab, Enum, Vec2, ScrollView, Component, EventTouch, UITransform, math, game, Mask } from 'cc';
+import { _decorator, Node, Vec3, Prefab, Enum, Vec2, ScrollView, Component, EventTouch, UITransform, math, Mask } from 'cc';
 import { ClickEventListener } from '../Common/ClickEventListener';
-import { ListItemArrangeType, SnapStatus } from '../Common/CommonDefine';
+import { ListItemArrangeType, SnapMotion } from '../Common/CommonDefine';
 import { ItemPosMgr } from '../Common/ItemPosMgr';
 import { ItemPool } from './LoopListItemPool';
 import { LoopListViewItem2 } from './LoopListViewItem2';
@@ -40,24 +40,6 @@ export class LoopListViewInitParam {
     }
 }
 
-
-class SnapData {
-    mSnapStatus: SnapStatus = SnapStatus.NoTargetSet;
-    mSnapTargetIndex: number = 0;
-    mTargetSnapVal: number = 0;
-    mCurSnapVal: number = 0;
-    mIsForceSnapTo: boolean = false;
-    mIsTempTarget: boolean = false;
-    mTempTargetIndex: number = -1;
-    mMoveMaxAbsVec: number = -1;
-
-    clear(): void {
-        this.mSnapStatus = SnapStatus.NoTargetSet;
-        this.mTempTargetIndex = -1;
-        this.mIsForceSnapTo = false;
-        this.mMoveMaxAbsVec = -1;
-    }
-}
 
 @ccclass('LoopListView2')
 export class LoopListView2 extends Component {
@@ -103,16 +85,13 @@ export class LoopListView2 extends Component {
     private mIsDraging: boolean = false;
     private lastItemIndex: number = 0;
     private lastItemPadding: number = 0;
-    private smoothDumpVel: number = 0;
     private smoothDumpRate: number = 0.3;
     private snapFinishThreshold: number = 0.1;
     private snapVecThreshold: number = 145;
    
-    private mCurSnapNearestItemIndex: number = -1;
-    private leftSnapUpdateExtraCount: number = 1;
+    private mCurSnapNearestItemIndex: number | null = null;
     private scrollBarClickEventListener: ClickEventListener = null;
-    private curSnapData: SnapData = new SnapData();
-    private lastSnapCheckPos: Vec3 = new Vec3();
+    private readonly curSnapData = new SnapMotion<number>();
     private mListViewInited: boolean = false;
     private listUpdateCheckFrameCount: number = 0;
     /** 最近一次可见窗的首项索引：可见窗被清空后用它兜底重建，避免整窗退回第 0 项 */
@@ -125,7 +104,7 @@ export class LoopListView2 extends Component {
     public onSnapNearestChanged: (list: LoopListView2, item: LoopListViewItem2) => void = null;
 
     // 公共属性访问器
-    get curSnapNearestItemIndex(): number { return this.mCurSnapNearestItemIndex; }
+    get curSnapNearestItemIndex(): number { return this.mCurSnapNearestItemIndex ?? -1; }
     get itemPrefabDataList(): ItemPrefabConfData[] { return this.mItemPrefabDataList; }
     get itemList(): LoopListViewItem2[] { return this.mItemList; }
     get isVertList(): boolean { return this.mIsVertList; }
@@ -145,6 +124,11 @@ export class LoopListView2 extends Component {
             }
             this.curReadyMinItemIndex = this.curReadyMaxItemIndex = 0;
         }
+        if (!count || count <= this.lastItemIndex) {
+            this.lastItemIndex = 0;
+            this.lastItemPadding = 0;
+        }
+        this.mCurSnapNearestItemIndex = null;
         this.mItemTotalCount = count;
         this.itemPosMgr.setItemMaxCount(this.mSupportScrollBar ? count : 0);
     }
@@ -155,21 +139,29 @@ export class LoopListView2 extends Component {
     get isDraging(): boolean { return this.mIsDraging; }
     get isListViewInited(): boolean { return this.mListViewInited; }
     get itemSnapEnable(): boolean { return this.mItemSnapEnable; }
-    set itemSnapEnable(value: boolean) { this.mItemSnapEnable = value; }
+    set itemSnapEnable(value: boolean) {
+        this.mItemSnapEnable = value;
+        this.clearSnapData();
+    }
     get supportScrollBar(): boolean { return this.mSupportScrollBar; }
     set supportScrollBar(value: boolean) { this.mSupportScrollBar = value; }
     get snapMoveDefaultMaxAbsVec(): number { return this.mSnapMoveDefaultMaxAbsVec; }
     set snapMoveDefaultMaxAbsVec(value: number) { this.mSnapMoveDefaultMaxAbsVec = value; }
 
-    start() {
-        this.registerTouchEvents();
-    }
-    
-    private registerTouchEvents() {
+    protected onEnable(): void {
         this.node.on(Node.EventType.TOUCH_START, this.onTouchStart, this);
         this.node.on(Node.EventType.TOUCH_MOVE, this.onTouchMove, this);
         this.node.on(Node.EventType.TOUCH_END, this.onTouchEnd, this);
         this.node.on(Node.EventType.TOUCH_CANCEL, this.onTouchCancel, this);
+    }
+
+    protected onDisable(): void {
+        this.node.off(Node.EventType.TOUCH_START, this.onTouchStart, this);
+        this.node.off(Node.EventType.TOUCH_MOVE, this.onTouchMove, this);
+        this.node.off(Node.EventType.TOUCH_END, this.onTouchEnd, this);
+        this.node.off(Node.EventType.TOUCH_CANCEL, this.onTouchCancel, this);
+        this.mIsDraging = false;
+        this.clearSnapData();
     }
 
     private onTouchStart(event: EventTouch) {
@@ -197,16 +189,10 @@ export class LoopListView2 extends Component {
         {
             this.onEndDragAction(event);
         }
-        this.forceSnapUpdateCheck();
     }
     
     private onTouchCancel(event: EventTouch) {
-        this.mIsDraging = false;
-        if (this.onEndDragAction != null)
-        {
-            this.onEndDragAction(event);
-        }
-        this.forceSnapUpdateCheck();
+        this.onTouchEnd(event);
     }
     
     // 获取预制体配置数据
@@ -216,7 +202,7 @@ export class LoopListView2 extends Component {
                 console.error("A item prefab is null");
                 continue;
             }
-            const prefab = data.mItemPrefab as Node;
+            const prefab = data.mItemPrefab instanceof Prefab ? data.mItemPrefab.data : data.mItemPrefab;
             if (prefabName === prefab.name) {
                 return data;
             }
@@ -310,8 +296,7 @@ export class LoopListView2 extends Component {
 
         this.setScrollbarListener();
         this.adjustPivot(this.viewPortRectTransform);
-        this.adjustAnchor(this.mContainerTrans);
-        this.adjustContainerPivot(this.mContainerTrans);
+        this.adjustPivot(this.mContainerTrans);
 
         this.clearListView();
         this.initItemPool();
@@ -334,7 +319,6 @@ export class LoopListView2 extends Component {
 
         this.curReadyMaxItemIndex = 0;
         this.curReadyMinItemIndex = 0;
-        this.leftSnapUpdateExtraCount = 1;
         this.needCheckNextMaxItem = true;
         this.needCheckNextMinItem = true;
         this.updateContentSize();
@@ -348,8 +332,8 @@ export class LoopListView2 extends Component {
     private resolveDefaultItemSize(initParam: LoopListViewInitParam): number {
         for (const data of this.mItemPrefabDataList) {
             if (!data || !data.mItemPrefab) continue;
-            if (!(data.mItemPrefab instanceof Node)) continue;   // 只认场景里的节点模板，跳过 Prefab 资源
-            const rtf = (data.mItemPrefab as Node).getComponent(UITransform);
+            const template = data.mItemPrefab instanceof Prefab ? data.mItemPrefab.data : data.mItemPrefab;
+            const rtf = template.getComponent(UITransform);
             if (!rtf) continue;
             const size = (this.mIsVertList ? rtf.height : rtf.width) + (data.mPadding || 0);
             if (size > 0) return size;
@@ -382,7 +366,7 @@ export class LoopListView2 extends Component {
     }
 
     private onPointerUpInScrollBar(): void {
-        this.forceSnapUpdateCheck();
+        this.clearSnapData();
     }
 
     // 重置列表视图
@@ -405,7 +389,7 @@ export class LoopListView2 extends Component {
         if (resetPos) {
             this.mContainerTrans.node.setPosition(0, 0, 0);
         }
-        this.forceSnapUpdateCheck();
+        this.clearSnapData();
     }
 
     // 设置列表项数量
@@ -424,6 +408,7 @@ export class LoopListView2 extends Component {
         this.setCountAndScrollMode(itemCount);
 
         if (this.mItemTotalCount === 0) {
+            this.mScrollRect.stopAutoScroll();
             this.curReadyMaxItemIndex = 0;
             this.curReadyMinItemIndex = 0;
             this.needCheckNextMaxItem = false;
@@ -438,7 +423,6 @@ export class LoopListView2 extends Component {
             this.curReadyMaxItemIndex = this.mItemTotalCount - 1;
         }
 
-        this.leftSnapUpdateExtraCount = 1;
         this.needCheckNextMaxItem = true;
         this.needCheckNextMinItem = true;
 
@@ -535,10 +519,12 @@ export class LoopListView2 extends Component {
         if (!pool) return null;
 
         const item = pool.getItem(index);
-        const rectTrans = item.node.getComponent(UITransform);
+        if (!item) return null;
+        const rectTrans = item.uiTransform;
+        this.adjustPivot(rectTrans);
         item.node.setParent(this.mContainerTrans.node);
         item.node.setScale(Vec3.ONE);
-        rectTrans.node.setPosition(Vec3.ONE);
+        item.node.setPosition(Vec3.ZERO);
         item.parentListView = this;
         return item;
     }
@@ -577,7 +563,10 @@ export class LoopListView2 extends Component {
         this.recycleItemTmp(curItem);
         const newItem = this.getNewItemByIndex(itemIndex);
         if (!newItem) {
+            // 当前项已入池，重建前将其移出显示列表，防止同一节点入池两次。
+            this.mItemList.splice(i, 1);
             this.refreshAllShownItemWithFirstIndex(firstItemIndex);
+            this.clearAllTmpRecycledItem();
             return;
         }
 
@@ -594,7 +583,14 @@ export class LoopListView2 extends Component {
 
     // 强制完成吸附
     public finishSnapImmediately(): void {
-        this.updateSnapMove(true);
+        if (!this.mItemSnapEnable || this.mIsDraging || !this.mItemTotalCount) return;
+        const index = this.curSnapData.target;
+        if (!this.mItemList.length && index === null) this.movePanelToItemIndex(0, 0);
+        if (index !== null && !this.getShownItemByItemIndex(index)) {
+            this.movePanelToItemIndex(index, 0);
+            this.setSnapTargetItemIndex(index);
+        }
+        this.updateSnapMove(0, true);
     }
 
     // 移动到指定项
@@ -603,7 +599,7 @@ export class LoopListView2 extends Component {
      * @param itemIndex 列表项索引
      * @param offset 偏移量，范围从0到滚动视图视口大小
      */
-    public movePanelToItemIndex(itemIndex: number, offset: number): void {
+    public movePanelToItemIndex(itemIndex: number, offset: number = 0): void {
         this.mScrollRect.stopAutoScroll();
         this.curSnapData.clear();
     
@@ -621,52 +617,15 @@ export class LoopListView2 extends Component {
             offset = viewPortSize;
         }
         
-        let pos: Vec3 = new Vec3();
-        const containerPos = this.mContainerTrans.node.getPosition().clone();
-        if (this.isInfinite) {
-            // 跳转时先回到缓冲区中间，避免旧坐标在 Content 缩小时被截断。
-            if (this.mIsVertList) containerPos.y = -this.firstItemOrigin;
-            else containerPos.x = -this.firstItemOrigin;
-        }
+        const pos = new Vec3();
+        const containerPos = this.mContainerTrans.node.getPosition();
+        const axis = this.mIsVertList ? 'y' : 'x';
+        const sign = this.arrangeType === ListItemArrangeType.TopToBottom ||
+            this.arrangeType === ListItemArrangeType.RightToLeft ? 1 : -1;
+        const itemPos = this.mSupportScrollBar ? this.getItemPos(itemIndex) : Math.abs(this.firstItemOrigin);
+        pos[axis] = -sign * itemPos;
+        containerPos[axis] = sign * (itemPos - offset);
 
-        // 垂直列表按 itemPosMgr 的绝对坐标一次定位到位：
-        //   item.localY = -itemPos（BottomToTop 取正），content.y = itemPos - offset（BottomToTop 取反）
-        // 原来用“当前 content.y”当基准、只摆 item 不摆 content，真正的定位靠
-        // updateAllShownItemsPos() 里几万像素的补偿事后兜底 —— 那一瞬间 content.y 会被推到合法区间之外。
-        const itemPos = this.mSupportScrollBar ? this.getItemPos(itemIndex) : 0;
-
-        switch (this.arrangeType) {
-            case ListItemArrangeType.TopToBottom:
-                if (this.mSupportScrollBar) {
-                    pos.set(0, -itemPos, 0);
-                    containerPos.y = itemPos - offset;
-                } else {
-                    // 无限列表（没有 itemPos 记录）沿用原来的相对定位
-                    pos.set(0, -Math.max(containerPos.y, 0) - offset, 0);
-                }
-                break;
-                
-            case ListItemArrangeType.BottomToTop:
-                if (this.mSupportScrollBar) {
-                    pos.set(0, itemPos, 0);
-                    containerPos.y = -itemPos + offset;
-                } else {
-                    pos.set(0, -Math.min(containerPos.y, 0) + offset, 0);
-                }
-                break;
-
-            // 水平排列在本工程中未被使用，保持原逻辑不动，避免影响未知用法
-            case ListItemArrangeType.LeftToRight:
-                const leftPosX = Math.min(containerPos.x, 0);
-                pos.set(-leftPosX + offset, 0, 0);
-                break;
-                
-            case ListItemArrangeType.RightToLeft:
-                const rightPosX = Math.max(containerPos.x, 0);
-                pos.set(-rightPosX - offset, 0, 0);
-                break;
-        }
-        
         this.recycleAllItem();
         const newItem = this.getNewItemByIndex(itemIndex);
         if (!newItem) {
@@ -683,9 +642,7 @@ export class LoopListView2 extends Component {
         newItem.node.setPosition(pos);
 
         // 先摆好 content，再让 updateListView 按世界坐标补齐邻居项
-        if (this.mIsVertList || this.isInfinite) {
-            this.mContainerTrans.node.setPosition(containerPos);
-        }
+        this.mContainerTrans.node.setPosition(containerPos);
         
         if (this.mSupportScrollBar) {
             const rect = newItem.uiTransform;
@@ -702,8 +659,7 @@ export class LoopListView2 extends Component {
         this.updateListView(viewPortSize + 100, viewPortSize + 100, viewPortSize, viewPortSize);
         this.adjustPanelPos();
         this.clearAllTmpRecycledItem();
-        this.forceSnapUpdateCheck();
-        this.updateSnapMove(false, true);
+        if (this.mItemSnapEnable) this.updateNearestSnapItem(true);
     }
 
     // 回收临时项
@@ -748,31 +704,6 @@ export class LoopListView2 extends Component {
         rtf.setAnchorPoint(pivot.x, pivot.y);
     }
 
-    // 调整锚点
-    private adjustAnchor(rtf: UITransform): void {
-        let anchorMin: Vec2;
-        let anchorMax: Vec2;
-        switch (this.arrangeType) {
-            case ListItemArrangeType.BottomToTop:
-                anchorMin = new Vec2(rtf.anchorPoint.x, 0);
-                anchorMax = new Vec2(rtf.anchorPoint.x, 0);
-                break;
-            case ListItemArrangeType.TopToBottom:
-                anchorMin = new Vec2(rtf.anchorPoint.x, 1);
-                anchorMax = new Vec2(rtf.anchorPoint.x, 1);
-                break;
-            case ListItemArrangeType.LeftToRight:
-                anchorMin = new Vec2(0, rtf.anchorPoint.y);
-                anchorMax = new Vec2(0, rtf.anchorPoint.y);
-                break;
-            case ListItemArrangeType.RightToLeft:
-                anchorMin = new Vec2(1, rtf.anchorPoint.y);
-                anchorMax = new Vec2(1, rtf.anchorPoint.y);
-                break;
-        }
-        rtf.setAnchorPoint(anchorMin.x, anchorMin.y); // Cocos中通过setAnchorPoint设置
-    }
-
     // 初始化项池
     private initItemPool(): void {
         for (const data of this.itemPrefabDataList) {
@@ -781,25 +712,18 @@ export class LoopListView2 extends Component {
                 continue;
             }
 
-            const prefab = data.mItemPrefab as Node;
-            const prefabName = prefab.name;
+            const prefab = data.mItemPrefab;
+            const template = prefab instanceof Prefab ? prefab.data : prefab;
+            const prefabName = template.name;
             if (this.mItemPoolDict.has(prefabName)) {
                 console.error(`A item prefab with name ${prefabName} has existed!`);
                 continue;
             }
 
-            const rtf = prefab.getComponent(UITransform);
+            const rtf = template.getComponent(UITransform);
             if (!rtf) {
                 console.error(`RectTransform component not found in prefab ${prefabName}`);
                 continue;
-            }
-
-            this.adjustAnchor(rtf);
-            this.adjustPivot(rtf);
-
-            let tItem = prefab.getComponent(LoopListViewItem2);
-            if (!tItem) {
-                tItem = prefab.addComponent(LoopListViewItem2);
             }
 
             const pool = new ItemPool();
@@ -987,12 +911,19 @@ export class LoopListView2 extends Component {
     // 更新方法
     update(dt: number): void {
         if (!this.mListViewInited) return;
+        const corners = this.viewPortRectLocalCorners;
+        if (Math.abs(corners[2].x - corners[0].x - this.viewPortWidth) > 0.01 ||
+            Math.abs(corners[2].y - corners[0].y - this.viewPortHeight) > 0.01) {
+            this.resetListView(false);
+            this.updateContentSize();
+            this.updateAllShownItemsPos();
+        }
 
         if (this.mSupportScrollBar) {
             this.itemPosMgr.update(false);
         }
 
-        this.updateSnapMove();
+        this.updateSnapMove(dt);
         // 记录当前可见窗首索引：供“空窗重建”兜底使用（见 updateForVertList）
         if (this.mItemList.length > 0) {
             this.mLastShownFirstIndex = this.mItemList[0].itemIndex;
@@ -1844,644 +1775,88 @@ export class LoopListView2 extends Component {
         }
     }
 
-    // 强制吸附检查
-    private forceSnapUpdateCheck(): void {
-        if (this.leftSnapUpdateExtraCount <= 0) {
-            this.leftSnapUpdateExtraCount = 1;
-        }
-    }
-
-    // 更新吸附移动
-    private updateSnapMove(immediate: boolean = false, forceSendEvent: boolean = false): void {
-        if (!this.mItemSnapEnable) return;
-        if (this.mIsVertList) {
-            this.updateSnapVertical(immediate, forceSendEvent);
-        } else {
-            this.updateSnapHorizontal(immediate, forceSendEvent);
-        }
-    }
-
-    private updateSnapVertical(immediate: boolean = false, forceSendEvent: boolean = false): void {
-        if (!this.mItemSnapEnable) return;
-        const count = this.mItemList.length;
-        if (count === 0) return;
-
-        const pos = this.mContainerTrans.node.position.clone();
-        let needCheck = !Vec3.equals(pos, this.lastSnapCheckPos);
-        this.lastSnapCheckPos = pos.clone();
-
-        if (!needCheck) {
-            if (this.leftSnapUpdateExtraCount > 0) {
-                this.leftSnapUpdateExtraCount--;
-                needCheck = true;
-            }
-        }
-
-        if (needCheck) {
-            const tViewItem0 = this.mItemList[0];
-            tViewItem0.getWorldCorners(this.itemWorldCorners);
-            
-            let curIndex = -1;
-            let start = 0;
-            let end = 0;
-            let itemSnapCenter = 0;
-            let curMinDist = Number.MAX_VALUE;
-            let snapCenter = 0;
-            
-            if (this.arrangeType === ListItemArrangeType.TopToBottom) {
-                snapCenter = -(1 - this.viewPortSnapPivot.y) * this.viewPortRectTransform.height;
-                
-                const topPos1 = new Vec3();
-                this.viewPortRectTransform.node.inverseTransformPoint(topPos1,this.itemWorldCorners[1]);
-                start = topPos1.y;
-                end = start - tViewItem0.itemSizeWithPadding;
-                itemSnapCenter = start - tViewItem0.itemSize * (1 - this.itemSnapPivot.y);
-                
-                for (let i = 0; i < count; i++) {
-                    const curDist = snapCenter - itemSnapCenter;
-                    const curDistAbs = Math.abs(curDist);
-                    
-                    if (curDistAbs < curMinDist) {
-                        curMinDist = curDistAbs;
-                        curIndex = i;
-                    } else {
-                        break;
-                    }
-                    
-                    if (i + 1 < count) {
-                        start = end;
-                        end = end - this.mItemList[i + 1].itemSizeWithPadding;
-                        itemSnapCenter = start - this.mItemList[i + 1].itemSize * (1 - this.itemSnapPivot.y);
-                    }
-                }
-            } 
-            else if (this.arrangeType === ListItemArrangeType.BottomToTop) {
-                snapCenter = this.viewPortSnapPivot.y * this.viewPortRectTransform.height;
-                
-                const bottomPos1 = new Vec3();
-                this.viewPortRectTransform.node.inverseTransformPoint(bottomPos1,this.itemWorldCorners[0]);
-                start = bottomPos1.y;
-                end = start + tViewItem0.itemSizeWithPadding;
-                itemSnapCenter = start + tViewItem0.itemSize * this.itemSnapPivot.y;
-                
-                for (let i = 0; i < count; i++) {
-                    const curDist = snapCenter - itemSnapCenter;
-                    const curDistAbs = Math.abs(curDist);
-                    
-                    if (curDistAbs < curMinDist) {
-                        curMinDist = curDistAbs;
-                        curIndex = i;
-                    } else {
-                        break;
-                    }
-                    
-                    if (i + 1 < count) {
-                        start = end;
-                        end = end + this.mItemList[i + 1].itemSizeWithPadding;
-                        itemSnapCenter = start + this.mItemList[i + 1].itemSize * this.itemSnapPivot.y;
-                    }
-                }
-            }
-
-            if (curIndex >= 0) {
-                const oldNearestItemIndex = this.mCurSnapNearestItemIndex;
-                this.mCurSnapNearestItemIndex = this.mItemList[curIndex].itemIndex;
-                
-                if (forceSendEvent || this.mItemList[curIndex].itemIndex !== oldNearestItemIndex) {
-                    if (this.onSnapNearestChanged) {
-                        this.onSnapNearestChanged(this, this.mItemList[curIndex]);
-                    }
-                }
-            } else {
-                this.mCurSnapNearestItemIndex = -1;
-            }
-        }
-
-        if (!this.canSnap()) {
-            this.clearSnapData();
-            return;
-        }
-
-        const v = Math.abs(this.mScrollRect.getScrollOffset().y);
-        this.updateCurSnapData();
-        
-        if (this.curSnapData.mSnapStatus !== SnapStatus.SnapMoving) {
-            return;
-        }
-
-        if (v > 0) {
-            this.mScrollRect.stopAutoScroll();
-        }
-
-        const old = this.curSnapData.mCurSnapVal;
-        if (!this.curSnapData.mIsTempTarget) {
-            if (this.smoothDumpVel * this.curSnapData.mTargetSnapVal < 0) {
-                this.smoothDumpVel = 0;
-            }
-            this.curSnapData.mCurSnapVal = this.smoothDamp(
-                this.curSnapData.mCurSnapVal,
-                this.curSnapData.mTargetSnapVal,
-                this.smoothDumpVel,
-                this.smoothDumpRate
-            );
-        } else {
-            let maxAbsVec = this.curSnapData.mMoveMaxAbsVec;
-            if (maxAbsVec <= 0) {
-                maxAbsVec = this.mSnapMoveDefaultMaxAbsVec;
-            }
-            this.smoothDumpVel = maxAbsVec * Math.sign(this.curSnapData.mTargetSnapVal);
-            this.curSnapData.mCurSnapVal = this.moveTowards(
-                this.curSnapData.mCurSnapVal,
-                this.curSnapData.mTargetSnapVal,
-                maxAbsVec * game.deltaTime
-            );
-        }
-
-        const dt = this.curSnapData.mCurSnapVal - old;
-        const containerPos = this.mContainerTrans.node.position.clone();
-        
-        if (immediate || Math.abs(this.curSnapData.mTargetSnapVal - this.curSnapData.mCurSnapVal) < this.snapFinishThreshold) {
-            containerPos.y += this.curSnapData.mTargetSnapVal - old;
-            this.curSnapData.mSnapStatus = SnapStatus.SnapMoveFinish;
-            
-            if (this.onSnapItemFinished) {
-                const targetItem = this.getShownItemByItemIndex(this.mCurSnapNearestItemIndex);
-                if (targetItem) {
-                    this.onSnapItemFinished(this, targetItem);
-                }
-            }
-        } else {
-            containerPos.y += dt;
-        }
-
-        // 限制容器位置在有效范围内
-        if (this.arrangeType === ListItemArrangeType.TopToBottom) {
-            const maxY = this.viewPortRectLocalCorners[0].y + this.mContainerTrans.height;
-            containerPos.y = Math.max(0, Math.min(containerPos.y, maxY));
-        } 
-        else if (this.arrangeType === ListItemArrangeType.BottomToTop) {
-            const minY = this.viewPortRectLocalCorners[1].y - this.mContainerTrans.height;
-            containerPos.y = Math.max(minY, Math.min(containerPos.y, 0));
-        }
-
-        this.mContainerTrans.node.setPosition(containerPos);
-    }
-
-    private updateCurSnapData(): void {
-        const count = this.mItemList.length;
-        if (count === 0) {
-            this.curSnapData.clear();
-            return;
-        }
-    
-        const snapData = this.curSnapData;
-        
-        if (snapData.mSnapStatus === SnapStatus.SnapMoveFinish) {
-            if (snapData.mSnapTargetIndex === this.mCurSnapNearestItemIndex) {
-                return;
-            }
-            snapData.mSnapStatus = SnapStatus.NoTargetSet;
-        }
-        
-        if (snapData.mSnapStatus === SnapStatus.SnapMoving) {
-            if (snapData.mIsForceSnapTo) {
-                if (snapData.mIsTempTarget) {
-                    const targetItem = this.getShownItemNearestItemIndex(snapData.mSnapTargetIndex);
-                    if (!targetItem) {
-                        snapData.clear();
-                        return;
-                    }
-                    
-                    if (targetItem.itemIndex === snapData.mSnapTargetIndex) {
-                        this.updateAllShownItemSnapData();
-                        snapData.mTargetSnapVal = targetItem.distanceWithViewPortSnapCenter;
-                        snapData.mCurSnapVal = 0;
-                        snapData.mIsTempTarget = false;
-                        snapData.mSnapStatus = SnapStatus.SnapMoving;
-                        return;
-                    }
-                    
-                    if (snapData.mTempTargetIndex !== targetItem.itemIndex) {
-                        this.updateAllShownItemSnapData();
-                        snapData.mTargetSnapVal = targetItem.distanceWithViewPortSnapCenter;
-                        snapData.mCurSnapVal = 0;
-                        snapData.mSnapStatus = SnapStatus.SnapMoving;
-                        snapData.mIsTempTarget = true;
-                        snapData.mTempTargetIndex = targetItem.itemIndex;
-                        return;
-                    }
-                }
-                return;
-            }
-            
-            if (snapData.mSnapTargetIndex === this.mCurSnapNearestItemIndex) {
-                return;
-            }
-            
-            snapData.mSnapStatus = SnapStatus.NoTargetSet;
-        }
-        
-        if (snapData.mSnapStatus === SnapStatus.NoTargetSet) {
-            const nearestItem = this.getShownItemByItemIndex(this.mCurSnapNearestItemIndex);
-            if (!nearestItem) return;
-            
-            snapData.mSnapTargetIndex = this.mCurSnapNearestItemIndex;
-            snapData.mSnapStatus = SnapStatus.TargetHasSet;
-            snapData.mIsForceSnapTo = false;
-        }
-        
-        if (snapData.mSnapStatus === SnapStatus.TargetHasSet) {
-            const targetItem = this.getShownItemNearestItemIndex(snapData.mSnapTargetIndex);
-            if (!targetItem) {
-                snapData.clear();
-                return;
-            }
-            
-            this.updateAllShownItemSnapData();
-            
-            if (targetItem.itemIndex === snapData.mSnapTargetIndex) {
-                snapData.mTargetSnapVal = targetItem.distanceWithViewPortSnapCenter;
-                snapData.mCurSnapVal = 0;
-                snapData.mIsTempTarget = false;
-                snapData.mSnapStatus = SnapStatus.SnapMoving;
-            } else {
-                snapData.mTargetSnapVal = targetItem.distanceWithViewPortSnapCenter;
-                snapData.mCurSnapVal = 0;
-                snapData.mSnapStatus = SnapStatus.SnapMoving;
-                snapData.mIsTempTarget = true;
-                snapData.mTempTargetIndex = targetItem.itemIndex;
-            }
-        }
-    }
-
-    // 清除吸附数据
     public clearSnapData(): void {
         this.curSnapData.clear();
     }
-    /**
-     * 设置吸附目标列表项索引，并进行边界检查
-     * @param itemIndex 目标索引
-     * @param moveMaxAbsVec 最大移动速度，-1表示使用默认值
-     */
-    public setSnapTargetItemIndex(itemIndex: number, moveMaxAbsVec: number = -1): void {
-        if (this.mItemTotalCount > 0) {
-            // 边界检查，确保索引在有效范围内
-            if (itemIndex >= this.mItemTotalCount) {
-                itemIndex = this.mItemTotalCount - 1;
-            }
-            if (itemIndex < 0) {
-                itemIndex = 0;
-            }
-        }
-        
-        // 停止当前滚动
+
+    public setSnapTargetItemIndex(index: number, moveMaxAbsVec: number = -1): void {
+        if (!this.mItemTotalCount) return;
         this.mScrollRect.stopAutoScroll();
-        
-        // 更新吸附数据
-        this.curSnapData.mSnapTargetIndex = itemIndex;
-        this.curSnapData.mSnapStatus = SnapStatus.TargetHasSet;
-        this.curSnapData.mIsForceSnapTo = true;
-        this.curSnapData.mMoveMaxAbsVec = moveMaxAbsVec;
+        const snap = this.curSnapData;
+        snap.clear();
+        snap.target = this.isInfinite ? index : Math.max(0, Math.min(index, this.mItemTotalCount - 1));
+        snap.forced = true;
+        snap.maxSpeed = moveMaxAbsVec > 0 ? moveMaxAbsVec : this.mSnapMoveDefaultMaxAbsVec;
     }
 
-    // 平滑阻尼函数 (代替Mathf.SmoothDamp)
-    private smoothDamp(current: number, target: number, currentVelocity: number, smoothTime: number): number {
-        const deltaTime = game.deltaTime;
-        const num = 2 / smoothTime;
-        const num2 = num * deltaTime;
-        const num3 = 1 / (1 + num2 + 0.48 * num2 * num2 + 0.235 * num2 * num2 * num2);
-        const num4 = current - target;
-        const num5 = target;
-        const num6 = (currentVelocity + num * num4) * deltaTime;
-        currentVelocity = (currentVelocity - num * num6) * num3;
-        let num7 = num4 + (num6 + num4) * num3;
-        
-        if (num5 - current > 0 === num7 > 0) {
-            num7 = num5;
-            currentVelocity = (num7 - num5) / deltaTime;
+    // 直接使用实际布局，变高项和不同锚点不需要从第一项累加估算。
+    private updateNearestSnapItem(force = false): LoopListViewItem2 | null {
+        const axis = this.mIsVertList ? 'y' : 'x';
+        const view = this.viewPortRectTransform;
+        const center = (this.viewPortSnapPivot[axis] - view.anchorPoint[axis]) * this.viewPortSize;
+        const localCenter = center - this.mContainerTrans.node.position[axis];
+        let nearest: LoopListViewItem2 | null = null;
+        for (const item of this.mItemList) {
+            const pivot = this.itemSnapPivot[axis] - item.uiTransform.anchorPoint[axis];
+            const distance = localCenter - item.node.position[axis] - pivot * item.itemSize;
+            item.distanceWithViewPortSnapCenter = distance;
+            if (!nearest || Math.abs(distance) < Math.abs(nearest.distanceWithViewPortSnapCenter)) {
+                nearest = item;
+            }
         }
-        
-        return num7 + num5;
+        const old = this.mCurSnapNearestItemIndex;
+        this.mCurSnapNearestItemIndex = nearest?.itemIndex ?? null;
+        if (nearest && (force || old !== nearest.itemIndex)) this.onSnapNearestChanged?.(this, nearest);
+        return nearest;
     }
 
-    // 模拟MoveTowards
-    private moveTowards(current: number, target: number, maxDelta: number): number {
-        if (Math.abs(target - current) <= maxDelta) {
-            return target;
-        }
-        return current + Math.sign(target - current) * maxDelta;
-    }
+    private updateSnapMove(dt: number, immediate = false): void {
+        if (!this.mItemSnapEnable || !this.mItemList.length) return;
+        const nearest = this.updateNearestSnapItem();
+        if (!nearest || this.mIsDraging || this.scrollBarClickEventListener?.isPressed) return;
 
-    // 更新所有显示项的吸附数据
-    private updateAllShownItemSnapData(): void {
-        if (!this.mItemSnapEnable) return;
-        const count = this.mItemList.length;
-        if (count === 0) return;
-        
-        const pos = this.mContainerTrans.node.position.clone();
-        const tViewItem0 = this.mItemList[0];
-        tViewItem0.getWorldCorners(this.itemWorldCorners);
-        
-        let start = 0;
-        let end = 0;
-        let itemSnapCenter = 0;
-        let snapCenter = 0;
-        
-        if (this.arrangeType === ListItemArrangeType.TopToBottom) {
-            snapCenter = -(1 - this.viewPortSnapPivot.y) * this.viewPortRectTransform.height;
-            const topPos1 = new Vec3();
-            this.viewPortRectTransform.node.inverseTransformPoint(topPos1,this.itemWorldCorners[1]);
-            start = topPos1.y;
-            end = start - tViewItem0.itemSizeWithPadding;
-            itemSnapCenter = start - tViewItem0.itemSize * (1 - this.itemSnapPivot.y);
-            
-            for (let i = 0; i < count; i++) {
-                this.mItemList[i].distanceWithViewPortSnapCenter = snapCenter - itemSnapCenter;
-                
-                if (i + 1 < count) {
-                    start = end;
-                    end = end - this.mItemList[i + 1].itemSizeWithPadding;
-                    itemSnapCenter = start - this.mItemList[i + 1].itemSize * (1 - this.itemSnapPivot.y);
-                }
-            }
-        } 
-        else if (this.arrangeType === ListItemArrangeType.BottomToTop) {
-            snapCenter = this.viewPortSnapPivot.y * this.viewPortRectTransform.height;
-            const bottomPos1 = new Vec3();
-            this.viewPortRectTransform.node.inverseTransformPoint(bottomPos1,this.itemWorldCorners[0]);
-            start = bottomPos1.y;
-            end = start + tViewItem0.itemSizeWithPadding;
-            itemSnapCenter = start + tViewItem0.itemSize * this.itemSnapPivot.y;
-            
-            for (let i = 0; i < count; i++) {
-                this.mItemList[i].distanceWithViewPortSnapCenter = snapCenter - itemSnapCenter;
-                
-                if (i + 1 < count) {
-                    start = end;
-                    end = end + this.mItemList[i + 1].itemSizeWithPadding;
-                    itemSnapCenter = start + this.mItemList[i + 1].itemSize * this.itemSnapPivot.y;
-                }
-            }
-        } 
-        else if (this.arrangeType === ListItemArrangeType.LeftToRight) {
-            snapCenter = this.viewPortSnapPivot.x * this.viewPortRectTransform.width;
-            const leftPos1 = new Vec3();
-            this.viewPortRectTransform.node.inverseTransformPoint(leftPos1,this.itemWorldCorners[1]);
-            start = leftPos1.x;
-            end = start + tViewItem0.itemSizeWithPadding;
-            itemSnapCenter = start + tViewItem0.itemSize * this.itemSnapPivot.x;
-            
-            for (let i = 0; i < count; i++) {
-                this.mItemList[i].distanceWithViewPortSnapCenter = snapCenter - itemSnapCenter;
-                
-                if (i + 1 < count) {
-                    start = end;
-                    end = end + this.mItemList[i + 1].itemSizeWithPadding;
-                    itemSnapCenter = start + this.mItemList[i + 1].itemSize * this.itemSnapPivot.x;
-                }
-            }
-        } 
-        else if (this.arrangeType === ListItemArrangeType.RightToLeft) {
-            snapCenter = -(1 - this.viewPortSnapPivot.x) * this.viewPortRectTransform.width;
-            const rightPos1 = new Vec3();
-            this.viewPortRectTransform.node.inverseTransformPoint(rightPos1,this.itemWorldCorners[2]);
-            start = rightPos1.x;
-            end = start - tViewItem0.itemSizeWithPadding;
-            itemSnapCenter = start - tViewItem0.itemSize * (1 - this.itemSnapPivot.x);
-            
-            for (let i = 0; i < count; i++) {
-                this.mItemList[i].distanceWithViewPortSnapCenter = snapCenter - itemSnapCenter;
-                
-                if (i + 1 < count) {
-                    start = end;
-                    end = end - this.mItemList[i + 1].itemSizeWithPadding;
-                    itemSnapCenter = start - this.mItemList[i + 1].itemSize * (1 - this.itemSnapPivot.x);
-                }
-            }
-        }
-    }
+        const snap = this.curSnapData;
+        const axis = this.mIsVertList ? 'y' : 'x';
+        const pos = this.mContainerTrans.node.getPosition();
+        const size = this.mIsVertList ? this.mContainerTrans.height : this.mContainerTrans.width;
+        const extent = Math.max(0, size - this.viewPortSize);
+        const sign = this.arrangeType === ListItemArrangeType.TopToBottom ||
+            this.arrangeType === ListItemArrangeType.RightToLeft ? 1 : -1;
+        const offset = sign * pos[axis];
+        if (!this.isInfinite && !immediate && (offset < -0.01 || offset > extent + 0.01)) return;
+        if (!snap.ready(this.mScrollRect, this.isInfinite, dt, this.snapVecThreshold, immediate)) return;
 
-    // 检查是否可以吸附
-    private canSnap(): boolean {
-        if (this.mIsDraging) return false;
-        
-        if (this.scrollBarClickEventListener && this.scrollBarClickEventListener.isPressed) {
-            return false;
-        }
-        
-        if (this.mIsVertList) {
-            if (this.mContainerTrans.height <= this.viewPortHeight) {
-                return false;
+        if (snap.target === null) snap.target = nearest.itemIndex;
+        const target = this.getShownItemByItemIndex(snap.target);
+        if (!target) {
+            if (!snap.forced || snap.finished) {
+                snap.clear();
+                return;
             }
-        } else {
-            if (this.mContainerTrans.width <= this.viewPortWidth) {
-                return false;
-            }
-        }
-        
-        if (this.isInfinite) return !this.mScrollRect.isAutoScrolling();
-        const scrollOffset = this.mScrollRect.getScrollOffset();
-        const v = this.mIsVertList ? Math.abs(scrollOffset.y) : Math.abs(scrollOffset.x);
-        
-        if (v > this.snapVecThreshold) {
-            return false;
-        }
-        
-        const diff = 3;
-        const containerPos = this.mContainerTrans.node.position.clone();
-        
-        if (this.arrangeType === ListItemArrangeType.LeftToRight) {
-            const minX = this.viewPortRectLocalCorners[2].x - this.mContainerTrans.width;
-            if (containerPos.x < minX - diff || containerPos.x > diff) {
-                return false;
-            }
-        } 
-        else if (this.arrangeType === ListItemArrangeType.RightToLeft) {
-            const maxX = this.viewPortRectLocalCorners[1].x + this.mContainerTrans.width;
-            if (containerPos.x > maxX + diff || containerPos.x < -diff) {
-                return false;
-            }
-        } 
-        else if (this.arrangeType === ListItemArrangeType.TopToBottom) {
-            const maxY = this.viewPortRectLocalCorners[0].y + this.mContainerTrans.height;
-            if (containerPos.y > maxY + diff || containerPos.y < -diff) {
-                return false;
-            }
-        } 
-        else if (this.arrangeType === ListItemArrangeType.BottomToTop) {
-            const minY = this.viewPortRectLocalCorners[1].y - this.mContainerTrans.height;
-            if (containerPos.y < minY - diff || containerPos.y > diff) {
-                return false;
-            }
-        }
-        
-        return true;
-    }
-    
-    private updateSnapHorizontal(immediate: boolean = false, forceSendEvent: boolean = false): void {
-        if (!this.mItemSnapEnable) return;
-        const count = this.mItemList.length;
-        if (count === 0) return;
-    
-        const pos = this.mContainerTrans.node.position.clone();
-        let needCheck = !Vec3.equals(pos, this.lastSnapCheckPos);
-        this.lastSnapCheckPos = pos.clone();
-    
-        if (!needCheck) {
-            if (this.leftSnapUpdateExtraCount > 0) {
-                this.leftSnapUpdateExtraCount--;
-                needCheck = true;
-            }
-        }
-    
-        if (needCheck) {
-            const tViewItem0 = this.mItemList[0];
-            tViewItem0.getWorldCorners(this.itemWorldCorners);
-            
-            let curIndex = -1;
-            let start = 0;
-            let end = 0;
-            let itemSnapCenter = 0;
-            let curMinDist = Number.MAX_VALUE;
-            let snapCenter = 0;
-            
-            if (this.arrangeType === ListItemArrangeType.RightToLeft) {
-                snapCenter = -(1 - this.viewPortSnapPivot.x) * this.viewPortRectTransform.width;
-                
-                const rightPos1 = new Vec3();
-                this.viewPortRectTransform.node.inverseTransformPoint(rightPos1, this.itemWorldCorners[2]);
-                start = rightPos1.x;
-                end = start - tViewItem0.itemSizeWithPadding;
-                itemSnapCenter = start - tViewItem0.itemSize * (1 - this.itemSnapPivot.x);
-                
-                for (let i = 0; i < count; i++) {
-                    const curDist = snapCenter - itemSnapCenter;
-                    const curDistAbs = Math.abs(curDist);
-                    
-                    if (curDistAbs < curMinDist) {
-                        curMinDist = curDistAbs;
-                        curIndex = i;
-                    } else {
-                        break;
-                    }
-                    
-                    if (i + 1 < count) {
-                        start = end;
-                        end = end - this.mItemList[i + 1].itemSizeWithPadding;
-                        itemSnapCenter = start - this.mItemList[i + 1].itemSize * (1 - this.itemSnapPivot.x);
-                    }
-                }
-            } 
-            else if (this.arrangeType === ListItemArrangeType.LeftToRight) {
-                snapCenter = this.viewPortSnapPivot.x * this.viewPortRectTransform.width;
-                
-                const leftPos1 = new Vec3();
-                this.viewPortRectTransform.node.inverseTransformPoint(leftPos1,this.itemWorldCorners[1]);
-                start = leftPos1.x;
-                end = start + tViewItem0.itemSizeWithPadding;
-                itemSnapCenter = start + tViewItem0.itemSize * this.itemSnapPivot.x;
-                
-                for (let i = 0; i < count; i++) {
-                    const curDist = snapCenter - itemSnapCenter;
-                    const curDistAbs = Math.abs(curDist);
-                    
-                    if (curDistAbs < curMinDist) {
-                        curMinDist = curDistAbs;
-                        curIndex = i;
-                    } else {
-                        break;
-                    }
-                    
-                    if (i + 1 < count) {
-                        start = end;
-                        end = end + this.mItemList[i + 1].itemSizeWithPadding;
-                        itemSnapCenter = start + this.mItemList[i + 1].itemSize * this.itemSnapPivot.x;
-                    }
-                }
-            }
-    
-            if (curIndex >= 0) {
-                const oldNearestItemIndex = this.mCurSnapNearestItemIndex;
-                this.mCurSnapNearestItemIndex = this.mItemList[curIndex].itemIndex;
-                
-                if (forceSendEvent || this.mItemList[curIndex].itemIndex !== oldNearestItemIndex) {
-                    if (this.onSnapNearestChanged) {
-                        this.onSnapNearestChanged(this, this.mItemList[curIndex]);
-                    }
-                }
-            } else {
-                this.mCurSnapNearestItemIndex = -1;
-            }
-        }
-    
-        if (!this.canSnap()) {
-            this.clearSnapData();
+            // 远距离滚动时先接近目标，等真实尺寸可用后再按锚点吸附。
+            const direction = snap.target < this.mItemList[0].itemIndex ? -1 : 1;
+            const step = Math.min(this.viewPortSize, Math.max(1, snap.maxSpeed) * dt);
+            const next = Math.max(0, Math.min(extent, offset + direction * step));
+            if (dt > 0 && next === offset) snap.clear();
+            pos[axis] = sign * next;
+            this.mContainerTrans.node.setPosition(pos);
             return;
         }
-    
-        const scrollOffset = this.mScrollRect.getScrollOffset();
-        const v = Math.abs(scrollOffset.x);
-        this.updateCurSnapData();
-        
-        if (this.curSnapData.mSnapStatus !== SnapStatus.SnapMoving) {
+
+        const desired = offset + sign * target.distanceWithViewPortSnapCenter;
+        const delta = sign * (Math.max(0, Math.min(extent, desired)) - offset);
+        if (snap.finished) {
+            if (Math.abs(delta) <= Math.max(this.snapFinishThreshold, 0.001)) return;
+            snap.clear();
             return;
         }
-    
-        if (v > 0) {
-            this.mScrollRect.stopAutoScroll();
+        const move = snap.step(Math.abs(delta), dt, this.smoothDumpRate, this.snapFinishThreshold, immediate);
+        pos[axis] += Math.sign(delta) * move;
+        this.mContainerTrans.node.setPosition(pos);
+        if (snap.finished) {
+            this.updateNearestSnapItem();
+            this.onSnapItemFinished?.(this, target);
         }
-    
-        const old = this.curSnapData.mCurSnapVal;
-        let maxAbsVec = this.curSnapData.mMoveMaxAbsVec;
-        if (maxAbsVec <= 0) {
-            maxAbsVec = this.mSnapMoveDefaultMaxAbsVec;
-        }
-        
-        // 水平吸附使用MoveTowards方式
-        if (!this.curSnapData.mIsTempTarget) {
-            this.smoothDumpVel = maxAbsVec * Math.sign(this.curSnapData.mTargetSnapVal);
-            this.curSnapData.mCurSnapVal = this.moveTowards(
-                this.curSnapData.mCurSnapVal,
-                this.curSnapData.mTargetSnapVal,
-                maxAbsVec * game.deltaTime
-            );
-        } else {
-            this.smoothDumpVel = maxAbsVec * Math.sign(this.curSnapData.mTargetSnapVal);
-            this.curSnapData.mCurSnapVal = this.moveTowards(
-                this.curSnapData.mCurSnapVal,
-                this.curSnapData.mTargetSnapVal,
-                maxAbsVec * game.deltaTime
-            );
-        }
-    
-        const dt = this.curSnapData.mCurSnapVal - old;
-        const containerPos = this.mContainerTrans.node.position.clone();
-        
-        if (immediate || Math.abs(this.curSnapData.mTargetSnapVal - this.curSnapData.mCurSnapVal) < this.snapFinishThreshold) {
-            containerPos.x += this.curSnapData.mTargetSnapVal - old;
-            this.curSnapData.mSnapStatus = SnapStatus.SnapMoveFinish;
-            
-            if (this.onSnapItemFinished) {
-                const targetItem = this.getShownItemByItemIndex(this.mCurSnapNearestItemIndex);
-                if (targetItem) {
-                    this.onSnapItemFinished(this, targetItem);
-                }
-            }
-        } else {
-            containerPos.x += dt;
-        }
-    
-        // 限制容器位置在有效范围内
-        if (this.arrangeType === ListItemArrangeType.LeftToRight) {
-            const minX = this.viewPortRectLocalCorners[2].x - this.mContainerTrans.width;
-            containerPos.x = Math.max(minX, Math.min(containerPos.x, 0));
-        } 
-        else if (this.arrangeType === ListItemArrangeType.RightToLeft) {
-            const maxX = this.viewPortRectLocalCorners[1].x + this.mContainerTrans.width;
-            containerPos.x = Math.min(maxX, Math.max(containerPos.x, 0));
-        }
-    
-        this.mContainerTrans.node.setPosition(containerPos);
     }
 
     private getPlusItemIndexAndPosAtGivenPos(pos: number): {index: number, itemPos: number} {
@@ -2551,25 +1926,6 @@ export class LoopListView2 extends Component {
         }
     }
     
-    private adjustContainerPivot(rtf: UITransform): void {
-        const pivot = new Vec2();
-        switch (this.arrangeType) {
-            case ListItemArrangeType.BottomToTop:
-                pivot.set(rtf.anchorPoint.x, 0);
-                break;
-            case ListItemArrangeType.TopToBottom:
-                pivot.set(rtf.anchorPoint.x, 1);
-                break;
-            case ListItemArrangeType.LeftToRight:
-                pivot.set(0, rtf.anchorPoint.y);
-                break;
-            case ListItemArrangeType.RightToLeft:
-                pivot.set(1, rtf.anchorPoint.y);
-                break;
-        }
-        rtf.setAnchorPoint(pivot.x, pivot.y);
-    }
-
     public refreshAllShownItem()
     {
         const count = this.mItemList.length;

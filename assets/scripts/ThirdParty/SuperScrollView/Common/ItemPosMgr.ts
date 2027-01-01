@@ -65,13 +65,14 @@ export class ItemSizeGroup {
     }
 
     public setItemCount(count: number): void {
-        if (count < this.mMaxNoZeroIndex) {
-            this.mMaxNoZeroIndex = count;
+        if (count <= this.mMaxNoZeroIndex) {
+            this.mMaxNoZeroIndex = Math.max(0, count - 1);
         }
         if (this.mItemCount === count) {
             return;
         }
         
+        this.mDirtyBeginIndex = Math.min(this.mDirtyBeginIndex, count);
         this.mItemCount = count;
         this.recalcGroupSize();
     }
@@ -129,7 +130,7 @@ export class ItemSizeGroup {
 
     public clearOldData(): void {
         for (let i = this.mItemCount; i < ItemPosMgr.mItemMaxCountPerGroup; ++i) {
-            this.mItemSizeArray[i] = 0;
+            this.mItemSizeArray[i] = this.mItemDefaultSize;
         }
     }
 }
@@ -333,8 +334,9 @@ export class ItemPosMgr {
                 group.mGroupEndPos = group.mGroupStartPos + group.mGroupSize;
             }
             
-            if (!updateAll && loopCount > 1) {
-                break;
+            if (!updateAll && loopCount >= 2) {
+                this.mDirtyBeginIndex = i + 1;
+                return;
             }
         }
         

@@ -104,27 +104,11 @@ export class LoopListViewItem2 extends Component {
     }
 
     get leftX(): number {
-        if (!this.parentListView) return 0;
-        const pos = this.node.position;
-        
-        if (this.parentListView.arrangeType === ListItemArrangeType.LeftToRight) {
-            return pos.x - this.uiTransform.width * this.uiTransform.anchorX;
-        } else if (this.parentListView.arrangeType === ListItemArrangeType.RightToLeft) {
-            return pos.x + this.uiTransform.width * (1 - this.uiTransform.anchorX);
-        }
-        return 0;
+        return this.node.position.x - this.uiTransform.width * this.uiTransform.anchorX;
     }
 
     get rightX(): number {
-        if (!this.parentListView) return 0;
-        const pos = this.node.position;
-        
-        if (this.parentListView.arrangeType === ListItemArrangeType.LeftToRight) {
-            return pos.x + this.uiTransform.width * (1 - this.uiTransform.anchorX);
-        } else if (this.parentListView.arrangeType === ListItemArrangeType.RightToLeft) {
-            return pos.x - this.uiTransform.width * this.uiTransform.anchorX;
-        }
-        return 0;
+        return this.leftX + this.uiTransform.width;
     }
 
     get itemSize(): number {
@@ -141,14 +125,14 @@ export class LoopListViewItem2 extends Component {
     public getWorldCorners(corners: Vec3[]): void {
         if (!this.uiTransform) return;
         
-        const worldPos = this.node.worldPosition;
-        const width = this.uiTransform.width;
-        const height = this.uiTransform.height;
-        
-        corners[0] = new Vec3(worldPos.x - width / 2, worldPos.y - height / 2, 0); // 左下
-        corners[1] = new Vec3(worldPos.x - width / 2, worldPos.y + height / 2, 0); // 左上
-        corners[2] = new Vec3(worldPos.x + width / 2, worldPos.y + height / 2, 0); // 右上
-        corners[3] = new Vec3(worldPos.x + width / 2, worldPos.y - height / 2, 0); // 右下
-
+        const rect = this.uiTransform;
+        const left = -rect.width * rect.anchorX;
+        const bottom = -rect.height * rect.anchorY;
+        const matrix = this.node.worldMatrix;
+        for (let i = 0; i < 4; i++) {
+            const p = corners[i] ?? (corners[i] = new Vec3());
+            p.set(i < 2 ? left : left + rect.width, i === 0 || i === 3 ? bottom : bottom + rect.height, 0);
+            Vec3.transformMat4(p, p, matrix);
+        }
     }
 }

@@ -33,7 +33,6 @@ export class GridItemPool {
     }
 
     public clearPool(): void {
-        GridItemPool._curItemIdCount = 0;
         this.destroyAllItem();
     }
 

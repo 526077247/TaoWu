@@ -138,9 +138,10 @@ export class GridItemGroup {
     public clear(): void {
         let current: LoopGridViewItem = this.mFirst;
         while (current != null) {
+            const next = current.nextItem;
             current.prevItem = null;
             current.nextItem = null;
-            current = current.nextItem;
+            current = next;
         }
         this.mFirst = null;
         this.mLast = null;
